@@ -18,8 +18,8 @@ permissions:
 # Action runtimes: Node 24+ (checkout v7, codecov-action v6; FORCE_JAVASCRIPT_ACTIONS_TO_NODE24).
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
-  RUSTDOCFLAGS: "-D warnings"
+  RUSTFLAGS: '-D warnings'
+  RUSTDOCFLAGS: '-D warnings'
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
@@ -447,7 +447,7 @@ jobs:
           folder: docs/api-rust
           branch: gh-pages
           clean: true
-          commit-message: "Deploy documentation for ${{ github.sha }}"
+          commit-message: 'Deploy documentation for ${{ github.sha }}'
 
   supply-chain:
     name: supply-chain
@@ -517,7 +517,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         if: needs.changes.outputs.code == 'true'
         with:
-          tool: cargo-geiger@0.13.0
+          tool: cargo-geiger@0.14.0
       - name: Geiger budget
         if: needs.changes.outputs.code == 'true'
         run: make geiger
