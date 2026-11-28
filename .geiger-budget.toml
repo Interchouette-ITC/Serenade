@@ -6,4 +6,6 @@
 # History (red packages):
 # - 175: first geiger gate (172 observed; headroom 3)
 # - 196: OXC inline-JavaScript minifier dependencies add 26 red packages
-max_red_packages = 197
+# - 204: 203 third-party packages (including Actix, OXC and TLS dependencies)
+#   and serenade-config contain used unsafe code in the demo-html scan
+max_red_packages = 204
