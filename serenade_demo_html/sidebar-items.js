@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"fn":["main"],"mod":["admin","admin_crud","app","embed","emoji","feed","forms","html","i18n","posts","sanitize","search","state","store"]};
+window.SIDEBAR_ITEMS = {"fn":["main"],"mod":["admin","admin_crud","app","embed","emoji","feed","forms","html","i18n","posts","preview","sanitize","search","state","store"]};
