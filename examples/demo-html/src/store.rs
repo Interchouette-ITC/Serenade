@@ -557,7 +557,7 @@ impl FeedStore {
         }
     }
 
-    pub fn add_pending_post(&self, new: NewPost) -> rusqlite::Result<u64> {
+    pub fn add_pending_post(&self, new: &NewPost) -> rusqlite::Result<u64> {
         let conn = self.conn.lock().expect("feed lock");
         conn.execute(
             "INSERT INTO pending_posts (body, embed_url, image_data, category)
@@ -782,7 +782,7 @@ mod tests {
             category: "life".into(),
         };
         store.add_post(post("first"));
-        let pending_id = store.add_pending_post(post("pending")).unwrap();
+        let pending_id = store.add_pending_post(&post("pending")).unwrap();
         let latest = store.latest_id().unwrap();
         assert_eq!(latest, 1);
         let batch = store.feed_batch(latest, None, None, None).unwrap();
@@ -801,7 +801,7 @@ mod tests {
     fn failed_approval_does_not_publish_or_remove_the_pending_post() {
         let store = FeedStore::open_memory();
         let id = store
-            .add_pending_post(NewPost {
+            .add_pending_post(&NewPost {
                 body: "pending".into(),
                 embed_url: None,
                 image_data: None,
@@ -1052,7 +1052,7 @@ mod tests {
             assert_eq!(store.posts().len(), 1);
             assert!(store.posts()[0].body.contains("kept"));
             store
-                .add_pending_post(NewPost {
+                .add_pending_post(&NewPost {
                     body: "<p>pending</p>".into(),
                     embed_url: None,
                     image_data: None,

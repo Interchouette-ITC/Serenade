@@ -115,6 +115,14 @@ pub struct FeedView<'a> {
     pub show_admin_link: bool,
 }
 
+fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
+    escape_html(&ui.t(if admin {
+        "composer_help"
+    } else {
+        "composer_help_pending"
+    }))
+}
+
 /// Public feed page.
 #[must_use]
 pub fn feed_page(view: &FeedView<'_>) -> String {
@@ -182,11 +190,7 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         admin_link = public_admin_link(ui, &admin_href, view.show_admin_link),
         nav_search = escape_html(&ui.t("nav_search")),
         composer_title = escape_html(&ui.t("composer_title")),
-        composer_help = escape_html(&ui.t(if view.admin {
-            "composer_help"
-        } else {
-            "composer_help_pending"
-        })),
+        composer_help = composer_help(ui, view.admin),
         composer_trigger = escape_html(&ui.t("composer_trigger")),
         composer_placeholder = escape_attr(&ui.t("composer_placeholder")),
         post_form_html = view.post_form_html,
@@ -573,13 +577,17 @@ pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool) -> String {
     document("MyFeed", &body, false, ui.locale().language())
 }
 
+pub struct PendingComments<'a> {
+    pub comments: &'a [Comment],
+    pub forms: &'a [(u64, String, String)],
+}
+
 /// Admin page with logout, comment queue, and category manager.
 #[must_use]
 pub fn admin_page_with_logout(
     ui: &Ui<'_>,
     routes: &RouteCollection,
-    pending: &[Comment],
-    forms: &[(u64, String, String)],
+    pending: &PendingComments<'_>,
     pending_posts_html: &str,
     logout_form: &str,
     categories_html: &str,
@@ -592,15 +600,16 @@ pub fn admin_page_with_logout(
         )
     });
     let mut rows = String::new();
-    if pending.is_empty() {
+    if pending.comments.is_empty() {
         let _ = write!(
             rows,
             r#"<p class="text-secondary mb-0">{msg}</p>"#,
             msg = escape_html(&ui.t("queue_empty"))
         );
     }
-    for comment in pending {
-        let (approve, reject) = forms
+    for comment in pending.comments {
+        let (approve, reject) = pending
+            .forms
             .iter()
             .find(|(id, _, _)| *id == comment.id)
             .map_or(("", ""), |(_, approve, reject)| {

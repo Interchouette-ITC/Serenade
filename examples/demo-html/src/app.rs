@@ -93,21 +93,7 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         format!("{admin_path}/comments/{{id}}/reject"),
         Method::Post,
     ))?;
-    collection.add(Route::with_method(
-        "admin_pending_post_approve",
-        format!("{admin_path}/pending-posts/{{id}}/approve"),
-        Method::Post,
-    ))?;
-    collection.add(Route::with_method(
-        "admin_pending_post_reject",
-        format!("{admin_path}/pending-posts/{{id}}/reject"),
-        Method::Post,
-    ))?;
-    collection.add(Route::with_method(
-        "admin_pending_post_image",
-        format!("{admin_path}/pending-posts/{{id}}/image"),
-        Method::Get,
-    ))?;
+    register_pending_post_routes(&mut collection, admin_path)?;
     admin_crud::register_category_admin_routes(&mut collection, admin_path)?;
     collection.add(Route::with_method(
         "admin_post_edit_get",
@@ -155,6 +141,28 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         Method::Get,
     ))?;
     Ok(collection)
+}
+
+fn register_pending_post_routes(
+    collection: &mut RouteCollection,
+    admin_path: &str,
+) -> Result<(), HttpError> {
+    collection.add(Route::with_method(
+        "admin_pending_post_approve",
+        format!("{admin_path}/pending-posts/{{id}}/approve"),
+        Method::Post,
+    ))?;
+    collection.add(Route::with_method(
+        "admin_pending_post_reject",
+        format!("{admin_path}/pending-posts/{{id}}/reject"),
+        Method::Post,
+    ))?;
+    collection.add(Route::with_method(
+        "admin_pending_post_image",
+        format!("{admin_path}/pending-posts/{{id}}/image"),
+        Method::Get,
+    ))?;
+    Ok(())
 }
 
 fn admin_path(value: &str) -> Result<String, String> {
@@ -733,7 +741,7 @@ mod tests {
         let state = state();
         state
             .store
-            .add_pending_post(NewPost {
+            .add_pending_post(&NewPost {
                 body: "<p>Pending</p>".into(),
                 embed_url: None,
                 image_data: Some("data:image/png;base64,YQ==".into()),
@@ -786,7 +794,7 @@ mod tests {
     fn pending_post_prevents_demo_reseeding() {
         let store = FeedStore::open_memory();
         store
-            .add_pending_post(NewPost {
+            .add_pending_post(&NewPost {
                 body: "Pending".into(),
                 embed_url: None,
                 image_data: None,

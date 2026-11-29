@@ -169,7 +169,7 @@ async fn parse_new_post(
         match preview::resolve_soundcloud_short_link(embed_raw).await {
             Ok(url) => embed_url = Some(url),
             Err(error) => {
-                tracing::warn!(%error, "SoundCloud short link could not be resolved; retaining clickable link")
+                tracing::warn!(%error, "SoundCloud short link could not be resolved; retaining clickable link");
             }
         }
     }
@@ -230,7 +230,7 @@ pub async fn handle_post_create(
                         })?;
                         Ok(redirect("/"))
                     } else {
-                        state.store.add_pending_post(new).map_err(|error| {
+                        state.store.add_pending_post(&new).map_err(|error| {
                             tracing::error!(%error, "save pending post");
                             HttpError::failed("Could not save pending post.")
                         })?;

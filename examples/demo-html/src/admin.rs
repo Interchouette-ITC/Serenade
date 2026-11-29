@@ -11,8 +11,8 @@ use serenade_workflow::{
 use crate::admin_crud;
 use crate::forms::{build_admin_action_form, build_login_form, build_logout_form, not_blank};
 use crate::html::{
-    admin_login_page, admin_page_with_logout, html_response, pending_posts_panel, redirect,
-    redirect_with_cookie,
+    PendingComments, admin_login_page, admin_page_with_logout, html_response, pending_posts_panel,
+    redirect, redirect_with_cookie,
 };
 use crate::posts::route_post_id;
 use crate::search::index_upsert;
@@ -169,8 +169,10 @@ fn render_admin(
         admin_page_with_logout(
             &ui_for(state, request),
             state.matcher.collection(),
-            &pending,
-            &forms,
+            &PendingComments {
+                comments: &pending,
+                forms: &forms,
+            },
             &pending_posts_html,
             &logout,
             &categories_html,
