@@ -17,9 +17,26 @@ use std::hash::{Hash, Hasher};
 
 pub fn handle_post_image(state: &AppState, request: &Request) -> Result<Response, HttpError> {
     let id = route_post_id(request)?;
-    let data = state
-        .store
-        .image_data(id)
+    let data = state.store.image_data(id);
+    image_response(request, data)
+}
+
+pub fn handle_pending_post_image(
+    state: &AppState,
+    request: &Request,
+) -> Result<Response, HttpError> {
+    if !is_admin(request, &state.admin_token) {
+        return Err(HttpError::not_found("image missing"));
+    }
+    let id = route_post_id(request)?;
+    image_response(request, state.store.pending_image_data(id))
+}
+
+fn image_response(
+    request: &Request,
+    data: rusqlite::Result<Option<String>>,
+) -> Result<Response, HttpError> {
+    let data = data
         .map_err(|err| {
             tracing::error!(%err, "read post image");
             HttpError::failed("Could not load image.")
@@ -112,7 +129,7 @@ fn uploaded_image_to_data_url(file: &UploadedFile) -> Result<String, &'static st
     sanitize_image_data(&data).ok_or("Image upload rejected (type or size).")
 }
 
-fn parse_new_post(
+async fn parse_new_post(
     state: &AppState,
     form: &Form,
     existing_image: Option<&str>,
@@ -120,7 +137,7 @@ fn parse_new_post(
     let raw_body = form.get("body").unwrap_or("").trim();
     let body = sanitize_post_html(raw_body);
     let embed_raw = form.get("embed_url").unwrap_or("").trim();
-    let embed_url = if embed_raw.is_empty() {
+    let mut embed_url = if embed_raw.is_empty() {
         None
     } else if preview::web_url(embed_raw).is_some() {
         Some(embed_raw.to_owned())
@@ -148,6 +165,14 @@ fn parse_new_post(
             .next()
             .unwrap_or_else(|| "Life".to_owned())
     };
+    if preview::web_url(embed_raw).is_some_and(|url| url.host_str() == Some("on.soundcloud.com")) {
+        match preview::resolve_soundcloud_short_link(embed_raw).await {
+            Ok(url) => embed_url = Some(url),
+            Err(error) => {
+                tracing::warn!(%error, "SoundCloud short link could not be resolved; retaining clickable link");
+            }
+        }
+    }
     Ok(NewPost {
         body,
         embed_url,
@@ -193,15 +218,29 @@ pub async fn handle_post_create(
     let categories = state.store.categories();
     let mut form = build_post_bind_form("post", &categories);
     match form.handle_request(request, &state.csrf) {
-        Ok(FormStatus::Bound) if form.is_valid() => match parse_new_post(state, &form, None) {
-            Ok(new) => {
-                cache_article_preview(state, &new).await?;
-                let post = state.store.add_post(new);
-                index_upsert(state, &post);
-                Ok(redirect("/"))
+        Ok(FormStatus::Bound) if form.is_valid() => {
+            match parse_new_post(state, &form, None).await {
+                Ok(new) => {
+                    cache_article_preview(state, &new).await?;
+                    if is_admin(request, &state.admin_token) {
+                        let post = state.store.add_post(new);
+                        index_upsert(state, &post).map_err(|error| {
+                            tracing::error!(%error, id = post.id, "index published post");
+                            HttpError::failed("Could not index published post.")
+                        })?;
+                        Ok(redirect("/"))
+                    } else {
+                        state.store.add_pending_post(&new).map_err(|error| {
+                            tracing::error!(%error, "save pending post");
+                            HttpError::failed("Could not save pending post.")
+                        })?;
+                        let message = ui_for(state, request).t("post_pending_notice");
+                        feed_with_flash(state, request, Some(&message), false, false)
+                    }
+                }
+                Err(msg) => feed_with_flash(state, request, Some(msg), true, true),
             }
-            Err(msg) => feed_with_flash(state, request, Some(msg), true, true),
-        },
+        }
         Ok(FormStatus::Bound) => {
             feed_with_flash(state, request, Some("Post body is required."), true, true)
         }
@@ -282,12 +321,15 @@ pub async fn handle_post_edit_post(
     let existing_image = post.image_data.clone();
     match form.handle_request(request, &state.csrf) {
         Ok(FormStatus::Bound) if form.is_valid() => {
-            match parse_new_post(state, &form, existing_image.as_deref()) {
+            match parse_new_post(state, &form, existing_image.as_deref()).await {
                 Ok(new) => {
                     cache_article_preview(state, &new).await?;
                     let _ = state.store.update_post(id, &new);
                     if let Some(post) = state.store.get_post(id) {
-                        index_upsert(state, &post);
+                        index_upsert(state, &post).map_err(|error| {
+                            tracing::error!(%error, id, "index edited post");
+                            HttpError::failed("Could not index edited post.")
+                        })?;
                     }
                     Ok(redirect(&format!("/posts/{id}")))
                 }

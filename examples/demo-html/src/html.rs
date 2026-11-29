@@ -115,6 +115,14 @@ pub struct FeedView<'a> {
     pub show_admin_link: bool,
 }
 
+fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
+    escape_html(&ui.t(if admin {
+        "composer_help"
+    } else {
+        "composer_help_pending"
+    }))
+}
+
 /// Public feed page.
 #[must_use]
 pub fn feed_page(view: &FeedView<'_>) -> String {
@@ -182,7 +190,7 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         admin_link = public_admin_link(ui, &admin_href, view.show_admin_link),
         nav_search = escape_html(&ui.t("nav_search")),
         composer_title = escape_html(&ui.t("composer_title")),
-        composer_help = escape_html(&ui.t("composer_help")),
+        composer_help = composer_help(ui, view.admin),
         composer_trigger = escape_html(&ui.t("composer_trigger")),
         composer_placeholder = escape_attr(&ui.t("composer_placeholder")),
         post_form_html = view.post_form_html,
@@ -569,13 +577,18 @@ pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool) -> String {
     document("MyFeed", &body, false, ui.locale().language())
 }
 
+pub struct PendingComments<'a> {
+    pub comments: &'a [Comment],
+    pub forms: &'a [(u64, String, String)],
+}
+
 /// Admin page with logout, comment queue, and category manager.
 #[must_use]
 pub fn admin_page_with_logout(
     ui: &Ui<'_>,
     routes: &RouteCollection,
-    pending: &[Comment],
-    forms: &[(u64, String, String)],
+    pending: &PendingComments<'_>,
+    pending_posts_html: &str,
     logout_form: &str,
     categories_html: &str,
     notice: Option<&str>,
@@ -587,15 +600,16 @@ pub fn admin_page_with_logout(
         )
     });
     let mut rows = String::new();
-    if pending.is_empty() {
+    if pending.comments.is_empty() {
         let _ = write!(
             rows,
             r#"<p class="text-secondary mb-0">{msg}</p>"#,
             msg = escape_html(&ui.t("queue_empty"))
         );
     }
-    for comment in pending {
-        let (approve, reject) = forms
+    for comment in pending.comments {
+        let (approve, reject) = pending
+            .forms
             .iter()
             .find(|(id, _, _)| *id == comment.id)
             .map_or(("", ""), |(_, approve, reject)| {
@@ -636,6 +650,8 @@ pub fn admin_page_with_logout(
   </header>
   <main class="row g-4">
     <div class="col-lg-7">
+      <h2 class="h5 mb-3">{pending_posts_title}</h2>
+      {pending_posts_html}
       <h2 class="h5 mb-3">{pending_title}</h2>
       {notice_html}
       {rows}
@@ -655,9 +671,57 @@ pub fn admin_page_with_logout(
         nav_feed = escape_html(&ui.t("nav_feed")),
         nav_admin = escape_html(&ui.t("nav_admin")),
         pending_title = escape_html(&ui.t("pending_title")),
+        pending_posts_title = escape_html(&ui.t("pending_posts_title")),
         categories_title = escape_html(&ui.t("categories_title")),
     );
     document(&ui.t("admin_title"), &body, false, ui.locale().language())
+}
+
+pub fn pending_posts_panel(
+    ui: &Ui<'_>,
+    posts: &[Post],
+    forms: &[(u64, String, String, Option<String>)],
+) -> String {
+    if posts.is_empty() {
+        return format!(
+            r#"<p class="text-secondary mb-3">{}</p>"#,
+            escape_html(&ui.t("queue_empty"))
+        );
+    }
+    let mut html = String::new();
+    for post in posts {
+        let (_, approve, reject, image) = forms
+            .iter()
+            .find(|(id, ..)| *id == post.id)
+            .expect("pending post forms");
+        let image_html = image.as_ref().map_or_else(String::new, |src| {
+            format!(
+                r#"<img class="img-fluid rounded my-2" src="{}" alt="{}" loading="lazy">"#,
+                escape_attr(src),
+                escape_attr(&ui.t("pending_post_image"))
+            )
+        });
+        let link = post.embed_url.as_ref().map_or_else(String::new, |url| {
+            format!(
+                r#"<p><a href="{url}" target="_blank" rel="noopener noreferrer">{url}</a></p>"#,
+                url = escape_attr(url)
+            )
+        });
+        let _ = write!(
+            html,
+            r#"<div class="card post-card mb-3"><div class="card-body">
+<p class="text-secondary small">{label} #{id} · {category}</p>
+<div class="post-body">{body}</div>{image}{link}
+<div class="d-flex gap-2">{approve}{reject}</div>
+</div></div>"#,
+            label = escape_html(&ui.t("pending_post_label")),
+            id = post.id,
+            category = escape_html(&post.category),
+            body = post.body,
+            image = image_html,
+        );
+    }
+    html
 }
 
 /// Login form when admin cookie is missing.

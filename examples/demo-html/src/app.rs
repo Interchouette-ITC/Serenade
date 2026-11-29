@@ -22,6 +22,7 @@ use tracing_subscriber::prelude::*;
 
 use crate::admin::{
     handle_admin_get, handle_admin_login, handle_admin_logout, handle_admin_moderation,
+    handle_post_moderation,
 };
 use crate::admin_crud;
 use crate::feed::{
@@ -30,8 +31,8 @@ use crate::feed::{
 use crate::forms::build_login_form;
 use crate::html::asset_response;
 use crate::posts::{
-    handle_post_create, handle_post_delete, handle_post_edit_get, handle_post_edit_post,
-    handle_post_image,
+    handle_pending_post_image, handle_post_create, handle_post_delete, handle_post_edit_get,
+    handle_post_edit_post, handle_post_image,
 };
 use crate::search::{handle_search, rebuild_search_index};
 use crate::state::{
@@ -92,6 +93,7 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         format!("{admin_path}/comments/{{id}}/reject"),
         Method::Post,
     ))?;
+    register_pending_post_routes(&mut collection, admin_path)?;
     admin_crud::register_category_admin_routes(&mut collection, admin_path)?;
     collection.add(Route::with_method(
         "admin_post_edit_get",
@@ -141,6 +143,28 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
     Ok(collection)
 }
 
+fn register_pending_post_routes(
+    collection: &mut RouteCollection,
+    admin_path: &str,
+) -> Result<(), HttpError> {
+    collection.add(Route::with_method(
+        "admin_pending_post_approve",
+        format!("{admin_path}/pending-posts/{{id}}/approve"),
+        Method::Post,
+    ))?;
+    collection.add(Route::with_method(
+        "admin_pending_post_reject",
+        format!("{admin_path}/pending-posts/{{id}}/reject"),
+        Method::Post,
+    ))?;
+    collection.add(Route::with_method(
+        "admin_pending_post_image",
+        format!("{admin_path}/pending-posts/{{id}}/image"),
+        Method::Get,
+    ))?;
+    Ok(())
+}
+
 fn admin_path(value: &str) -> Result<String, String> {
     let segment = value.strip_prefix('/').unwrap_or(value);
     if segment.is_empty()
@@ -185,6 +209,9 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
         "admin_logout" => Ok(handle_admin_logout(state, request)),
         "admin_approve" => handle_admin_moderation(state, request, true),
         "admin_reject" => handle_admin_moderation(state, request, false),
+        "admin_pending_post_approve" => handle_post_moderation(state, request, true),
+        "admin_pending_post_reject" => handle_post_moderation(state, request, false),
+        "admin_pending_post_image" => handle_pending_post_image(state, request),
         "admin_post_edit_get" => handle_post_edit_get(state, request),
         "admin_post_edit_post" => handle_post_edit_post(state, request).await,
         "admin_post_delete" => handle_post_delete(state, request),
@@ -346,7 +373,7 @@ fn theme_css_response(state: &AppState) -> Response {
 }
 
 fn seed_if_empty(store: &FeedStore) {
-    if store.latest_id().expect("check seed posts") != 0 {
+    if store.has_posts().expect("check seed posts") {
         return;
     }
     let _ = store.add_post(NewPost {
@@ -566,6 +593,7 @@ mod tests {
             .unwrap();
         let token = state.csrf.get_token("post").unwrap();
         let mut request = Request::new(Method::Post, "/posts")
+            .with_header("Authorization", DEFAULT_ADMIN)
             .with_header("content-type", "application/x-www-form-urlencoded")
             .with_body(format!(
                 "_token={}&body=&embed_url={url}&category=Work",
@@ -606,6 +634,145 @@ mod tests {
     }
 
     #[test]
+    fn visitor_posts_stay_private_until_admin_approval() {
+        use serenade_security::CsrfTokenManager;
+
+        let state = state();
+        let token = state.csrf.get_token("post").unwrap();
+        let mut submit = Request::new(Method::Post, "/posts")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(format!(
+                "_token={}&body=uniquependingtext&category=life",
+                token.value()
+            ));
+        let response = handle(&state, &mut submit).unwrap();
+        assert_eq!(response.status(), 200);
+        assert!(
+            response
+                .body_str()
+                .unwrap()
+                .contains("after admin approval")
+        );
+        assert_eq!(state.store.pending_posts().unwrap().len(), 1);
+        assert_eq!(state.store.latest_id().unwrap(), 0);
+        assert!(
+            !get(&state, "/", "", false)
+                .unwrap()
+                .body_str()
+                .unwrap()
+                .contains("uniquependingtext")
+        );
+        assert!(
+            !get(&state, "/search", "q=uniquependingtext", false)
+                .unwrap()
+                .body_str()
+                .unwrap()
+                .contains("/posts/1")
+        );
+        assert_eq!(
+            get(&state, "/posts/1", "", false)
+                .unwrap_err()
+                .status_code(),
+            404
+        );
+        assert_eq!(
+            get(&state, "/posts/1/image", "", false)
+                .unwrap_err()
+                .status_code(),
+            404
+        );
+        assert_eq!(
+            get(&state, "/admin/pending-posts/1/image", "", false)
+                .unwrap_err()
+                .status_code(),
+            404
+        );
+        assert!(state.store.add_comment(1, "hidden".into()).is_none());
+        assert!(state.store.like_post(1).is_none());
+
+        let admin =
+            &mut Request::new(Method::Get, "/admin").with_header("Authorization", DEFAULT_ADMIN);
+        let admin_html = handle(&state, admin).unwrap();
+        assert!(admin_html.body_str().unwrap().contains("uniquependingtext"));
+
+        let token = state.csrf.get_token("approve-post-1").unwrap();
+        let mut unauthorized = Request::new(Method::Post, "/admin/pending-posts/1/approve")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(format!("_token={}", token.value()));
+        assert_eq!(
+            handle(&state, &mut unauthorized).unwrap_err().status_code(),
+            401
+        );
+        let mut invalid_csrf = Request::new(Method::Post, "/admin/pending-posts/1/approve")
+            .with_header("Authorization", DEFAULT_ADMIN)
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body("_token=invalid");
+        assert_eq!(
+            handle(&state, &mut invalid_csrf).unwrap_err().status_code(),
+            400
+        );
+        let mut approve = Request::new(Method::Post, "/admin/pending-posts/1/approve")
+            .with_header("Authorization", DEFAULT_ADMIN)
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(format!("_token={}", token.value()));
+        assert_eq!(handle(&state, &mut approve).unwrap().status(), 303);
+        assert!(state.store.pending_posts().unwrap().is_empty());
+        assert_eq!(state.store.latest_id().unwrap(), 1);
+        assert!(
+            get(&state, "/posts/1", "", false)
+                .unwrap()
+                .body_str()
+                .unwrap()
+                .contains("uniquependingtext")
+        );
+        assert!(
+            get(&state, "/search", "q=uniquependingtext", false)
+                .unwrap()
+                .body_str()
+                .unwrap()
+                .contains("/posts/1")
+        );
+    }
+
+    #[test]
+    fn admin_can_preview_and_reject_pending_images() {
+        use serenade_security::CsrfTokenManager;
+
+        let state = state();
+        state
+            .store
+            .add_pending_post(&NewPost {
+                body: "<p>Pending</p>".into(),
+                embed_url: None,
+                image_data: Some("data:image/png;base64,YQ==".into()),
+                category: "life".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            get(&state, "/posts/1/image", "", false)
+                .unwrap_err()
+                .status_code(),
+            404
+        );
+        let mut preview = Request::new(Method::Get, "/admin/pending-posts/1/image")
+            .with_header("Authorization", DEFAULT_ADMIN);
+        assert_eq!(handle(&state, &mut preview).unwrap().status(), 200);
+        let token = state.csrf.get_token("reject-post-1").unwrap();
+        let mut reject = Request::new(Method::Post, "/admin/pending-posts/1/reject")
+            .with_header("Authorization", DEFAULT_ADMIN)
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(format!("_token={}", token.value()));
+        assert_eq!(handle(&state, &mut reject).unwrap().status(), 303);
+        assert!(state.store.pending_posts().unwrap().is_empty());
+        assert_eq!(
+            get(&state, "/posts/1", "", false)
+                .unwrap_err()
+                .status_code(),
+            404
+        );
+    }
+
+    #[test]
     fn fresh_demo_includes_meet_serenade_without_duplicates() {
         let store = FeedStore::open_memory();
         seed_if_empty(&store);
@@ -621,6 +788,22 @@ mod tests {
 
         seed_if_empty(&store);
         assert_eq!(store.posts().len(), 2);
+    }
+
+    #[test]
+    fn pending_post_prevents_demo_reseeding() {
+        let store = FeedStore::open_memory();
+        store
+            .add_pending_post(&NewPost {
+                body: "Pending".into(),
+                embed_url: None,
+                image_data: None,
+                category: "life".into(),
+            })
+            .unwrap();
+        seed_if_empty(&store);
+        assert_eq!(store.pending_posts().unwrap().len(), 1);
+        assert_eq!(store.latest_id().unwrap(), 0);
     }
 
     fn state() -> AppState {

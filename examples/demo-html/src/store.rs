@@ -130,6 +130,14 @@ impl FeedStore {
               likes INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+            CREATE TABLE IF NOT EXISTS pending_posts (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              body TEXT NOT NULL,
+              embed_url TEXT,
+              image_data TEXT,
+              category TEXT NOT NULL,
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             CREATE TABLE IF NOT EXISTS comments (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               post_id INTEGER NOT NULL,
@@ -205,6 +213,14 @@ impl FeedStore {
         )
     }
 
+    pub fn has_posts(&self) -> rusqlite::Result<bool> {
+        self.conn.lock().expect("feed lock").query_row(
+            "SELECT EXISTS(SELECT 1 FROM posts) OR EXISTS(SELECT 1 FROM pending_posts)",
+            [],
+            |row| row.get(0),
+        )
+    }
+
     /// Indexed keyset window; images are never read into feed/search results.
     pub fn feed_batch(
         &self,
@@ -263,6 +279,19 @@ impl FeedStore {
             .expect("feed lock")
             .query_row(
                 "SELECT image_data FROM posts WHERE id = ?1",
+                params![sql_id(id)],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    pub fn pending_image_data(&self, id: u64) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .lock()
+            .expect("feed lock")
+            .query_row(
+                "SELECT image_data FROM pending_posts WHERE id = ?1",
                 params![sql_id(id)],
                 |row| row.get(0),
             )
@@ -370,6 +399,15 @@ impl FeedStore {
             .optional()
             .ok()
             .flatten()
+    }
+
+    pub fn pending_posts(&self) -> rusqlite::Result<Vec<Post>> {
+        let conn = self.conn.lock().expect("feed lock");
+        let mut stmt = conn.prepare(
+            "SELECT id, body, embed_url, image_data IS NOT NULL, category, 0, created_at
+             FROM pending_posts ORDER BY id DESC",
+        )?;
+        stmt.query_map([], map_summary)?.collect()
     }
 
     /// Category labels for the composer + admin.
@@ -517,6 +555,52 @@ impl FeedStore {
             likes: 0,
             created_at,
         }
+    }
+
+    pub fn add_pending_post(&self, new: &NewPost) -> rusqlite::Result<u64> {
+        let conn = self.conn.lock().expect("feed lock");
+        conn.execute(
+            "INSERT INTO pending_posts (body, embed_url, image_data, category)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![new.body, new.embed_url, new.image_data, new.category],
+        )?;
+        Ok(rust_id(conn.last_insert_rowid()))
+    }
+
+    pub fn approve_pending_post(&self, id: u64) -> rusqlite::Result<Option<Post>> {
+        let mut conn = self.conn.lock().expect("feed lock");
+        let transaction = conn.transaction()?;
+        let count = transaction.execute(
+            "INSERT INTO posts (body, embed_url, image_data, category, likes, created_at)
+             SELECT body, embed_url, image_data, category, 0, datetime('now')
+             FROM pending_posts WHERE id = ?1",
+            params![sql_id(id)],
+        )?;
+        if count == 0 {
+            return Ok(None);
+        }
+        let post = transaction.query_row(
+            &format!("SELECT {POST_SUMMARY} FROM posts WHERE id = ?1"),
+            params![transaction.last_insert_rowid()],
+            map_summary,
+        )?;
+        transaction.execute(
+            "DELETE FROM pending_posts WHERE id = ?1",
+            params![sql_id(id)],
+        )?;
+        transaction.commit()?;
+        Ok(Some(post))
+    }
+
+    pub fn reject_pending_post(&self, id: u64) -> rusqlite::Result<bool> {
+        self.conn
+            .lock()
+            .expect("feed lock")
+            .execute(
+                "DELETE FROM pending_posts WHERE id = ?1",
+                params![sql_id(id)],
+            )
+            .map(|count| count > 0)
     }
 
     /// Updates post body / media / category (admin).
@@ -687,6 +771,56 @@ fn map_comment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Comment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_posts_do_not_affect_public_feed_boundaries() {
+        let store = FeedStore::open_memory();
+        let post = |text: &str| NewPost {
+            body: text.into(),
+            embed_url: None,
+            image_data: None,
+            category: "life".into(),
+        };
+        store.add_post(post("first"));
+        let pending_id = store.add_pending_post(&post("pending")).unwrap();
+        let latest = store.latest_id().unwrap();
+        assert_eq!(latest, 1);
+        let batch = store.feed_batch(latest, None, None, None).unwrap();
+        assert_eq!(batch.posts.len(), 1);
+        assert!(!batch.has_newer);
+        assert!(!batch.has_older);
+        store.add_post(post("published later"));
+        let approved = store.approve_pending_post(pending_id).unwrap().unwrap();
+        assert_eq!(approved.id, 3);
+        assert!(store.approve_pending_post(pending_id).unwrap().is_none());
+        assert!(!store.reject_pending_post(pending_id).unwrap());
+        assert_eq!(store.latest_id().unwrap(), 3);
+    }
+
+    #[test]
+    fn failed_approval_does_not_publish_or_remove_the_pending_post() {
+        let store = FeedStore::open_memory();
+        let id = store
+            .add_pending_post(&NewPost {
+                body: "pending".into(),
+                embed_url: None,
+                image_data: None,
+                category: "life".into(),
+            })
+            .unwrap();
+        store
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER fail_pending_delete BEFORE DELETE ON pending_posts
+             BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+        assert!(store.approve_pending_post(id).is_err());
+        assert_eq!(store.latest_id().unwrap(), 0);
+        assert_eq!(store.pending_posts().unwrap().len(), 1);
+    }
 
     #[test]
     fn article_preview_survives_reopening_database() {
@@ -906,10 +1040,31 @@ mod tests {
                 image_data: None,
                 category: "life".into(),
             });
+            store
+                .conn
+                .lock()
+                .unwrap()
+                .execute("DROP TABLE pending_posts", [])
+                .unwrap();
         }
-        let store2 = FeedStore::open(&path);
-        assert_eq!(store2.posts().len(), 1);
-        assert!(store2.posts()[0].body.contains("kept"));
+        {
+            let store = FeedStore::open(&path);
+            assert_eq!(store.posts().len(), 1);
+            assert!(store.posts()[0].body.contains("kept"));
+            store
+                .add_pending_post(&NewPost {
+                    body: "<p>pending</p>".into(),
+                    embed_url: None,
+                    image_data: None,
+                    category: "life".into(),
+                })
+                .unwrap();
+        }
+        {
+            let store = FeedStore::open(&path);
+            assert_eq!(store.pending_posts().unwrap().len(), 1);
+            assert!(store.pending_posts().unwrap()[0].body.contains("pending"));
+        }
         let _ = remove(&path);
         let _ = remove_tree(&dir);
     }

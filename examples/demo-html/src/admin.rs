@@ -11,8 +11,11 @@ use serenade_workflow::{
 use crate::admin_crud;
 use crate::forms::{build_admin_action_form, build_login_form, build_logout_form, not_blank};
 use crate::html::{
-    admin_login_page, admin_page_with_logout, html_response, redirect, redirect_with_cookie,
+    PendingComments, admin_login_page, admin_page_with_logout, html_response, pending_posts_panel,
+    redirect, redirect_with_cookie,
 };
+use crate::posts::route_post_id;
+use crate::search::index_upsert;
 use crate::state::{ADMIN_COOKIE, AppState, is_admin, ui_for};
 
 pub fn handle_admin_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
@@ -117,18 +120,114 @@ fn render_admin(
     let logout = build_logout_form(&state.csrf, state.matcher.collection())?;
     let categories_html =
         admin_crud::categories_panel_html(&state.store, state.matcher.collection())?;
+    let pending_posts = state.store.pending_posts().map_err(|err| {
+        tracing::error!(%err, "load pending posts");
+        HttpError::failed("Could not load pending posts.")
+    })?;
+    let ui = ui_for(state, request);
+    let mut post_forms = Vec::new();
+    for post in &pending_posts {
+        let id = post.id.to_string();
+        let approve_path = path(
+            state.matcher.collection(),
+            "admin_pending_post_approve",
+            &[("id", &id)],
+        )?;
+        let reject_path = path(
+            state.matcher.collection(),
+            "admin_pending_post_reject",
+            &[("id", &id)],
+        )?;
+        let approve = build_admin_action_form(
+            &state.csrf,
+            &format!("approve-post-{id}"),
+            &approve_path,
+            &ui.t("approve_post"),
+            "btn btn-success btn-sm",
+        )?;
+        let reject = build_admin_action_form(
+            &state.csrf,
+            &format!("reject-post-{id}"),
+            &reject_path,
+            &ui.t("reject_post"),
+            "btn btn-outline-danger btn-sm",
+        )?;
+        let image = if post.has_image {
+            Some(path(
+                state.matcher.collection(),
+                "admin_pending_post_image",
+                &[("id", &id)],
+            )?)
+        } else {
+            None
+        };
+        post_forms.push((post.id, approve, reject, image));
+    }
+    let pending_posts_html = pending_posts_panel(&ui, &pending_posts, &post_forms);
     Ok(html_response(
         200,
         admin_page_with_logout(
             &ui_for(state, request),
             state.matcher.collection(),
-            &pending,
-            &forms,
+            &PendingComments {
+                comments: &pending,
+                forms: &forms,
+            },
+            &pending_posts_html,
             &logout,
             &categories_html,
             notice,
         ),
     ))
+}
+
+pub fn handle_post_moderation(
+    state: &AppState,
+    request: &Request,
+    approve: bool,
+) -> Result<Response, HttpError> {
+    if !is_admin(request, &state.admin_token) {
+        return Err(HttpError::status(401, "Sign in first."));
+    }
+    let id = route_post_id(request)?;
+    let form_name = if approve {
+        format!("approve-post-{id}")
+    } else {
+        format!("reject-post-{id}")
+    };
+    let mut form = Form::builder(form_name).build();
+    if !matches!(
+        form.handle_request(request, &state.csrf),
+        Ok(FormStatus::Bound)
+    ) || !form.is_valid()
+    {
+        return Err(HttpError::bad_request(
+            "Invalid moderation form or CSRF token.",
+        ));
+    }
+    if approve {
+        let post = state
+            .store
+            .approve_pending_post(id)
+            .map_err(|err| {
+                tracing::error!(%err, id, "approve post");
+                HttpError::failed("Could not approve post.")
+            })?
+            .ok_or_else(|| HttpError::not_found("pending post missing"))?;
+        index_upsert(state, &post).map_err(|error| {
+            tracing::error!(%error, id = post.id, "index approved post");
+            HttpError::failed("Post was approved but could not be indexed.")
+        })?;
+    } else {
+        let removed = state.store.reject_pending_post(id).map_err(|err| {
+            tracing::error!(%err, id, "reject post");
+            HttpError::failed("Could not reject post.")
+        })?;
+        if !removed {
+            return Err(HttpError::not_found("pending post missing"));
+        }
+    }
+    Ok(redirect(&path(state.matcher.collection(), "admin", &[])?))
 }
 
 pub fn handle_admin_moderation(

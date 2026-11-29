@@ -45,6 +45,9 @@ pub fn embed_html(url: &str) -> Option<String> {
             src = escape_attr(&src)
         ));
     }
+    if web_url(url).is_some_and(|url| url.host_str() == Some("on.soundcloud.com")) {
+        return article_html(url, None);
+    }
     if is_soundcloud(url) {
         let src = format!(
             "https://w.soundcloud.com/player/?url={}&color=%230066cc&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false",
@@ -213,6 +216,20 @@ mod tests {
         assert!(!is_allowed_embed("javascript:alert(1)"));
         assert!(embed_html("https://youtu.be/dQw4w9WgXcQ").is_some());
         assert!(embed_html("https://evil.example").is_none());
+    }
+
+    #[test]
+    fn unresolved_soundcloud_short_link_is_clickable() {
+        let url = "https://on.soundcloud.com/hMehnTAhsHnIkAIKoi";
+        assert!(is_allowed_embed(url));
+        let html = embed_html(url).unwrap();
+        assert!(html.contains(&format!("href=\"{url}\"")));
+        assert!(!html.contains("<iframe"));
+        assert!(
+            embed_html("https://soundcloud.com/whypeopledance/premiere-fantxsma-feat-siam")
+                .unwrap()
+                .contains("<iframe")
+        );
     }
 
     #[test]

@@ -51,38 +51,42 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
+async fn request_public_url(url: &Url) -> Result<reqwest::Response, String> {
+    let host = url.host_str().ok_or("Missing preview host")?;
+    let port = url.port_or_known_default().ok_or("Missing preview port")?;
+    if !matches!((url.scheme(), port), ("http", 80) | ("https", 443)) {
+        return Err("Preview URLs must use standard HTTP(S) ports".into());
+    }
+    let addresses: Vec<SocketAddr> = match url.host() {
+        Some(url::Host::Ipv4(ip)) => vec![SocketAddr::new(ip.into(), port)],
+        Some(url::Host::Ipv6(ip)) => vec![SocketAddr::new(ip.into(), port)],
+        _ => tokio::net::lookup_host((host, port))
+            .await
+            .map_err(|err| err.to_string())?
+            .collect(),
+    };
+    if addresses.is_empty() || addresses.iter().any(|addr| !public_ip(addr.ip())) {
+        return Err("Preview host must resolve only to public addresses".into());
+    }
+    // Pin validated DNS results; callers validate redirects before making another request.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .timeout(Duration::from_secs(5))
+        .user_agent("MyFeed/1.0 (article preview)")
+        .build()
+        .map_err(|err| err.to_string())?;
+    client
+        .get(url.clone())
+        .send()
+        .await
+        .map_err(|err| err.to_string())
+}
+
 async fn fetch_page(mut url: Url) -> Result<(Url, String), String> {
     for _ in 0..=3 {
-        let host = url.host_str().ok_or("Missing preview host")?;
-        let port = url.port_or_known_default().ok_or("Missing preview port")?;
-        if !matches!((url.scheme(), port), ("http", 80) | ("https", 443)) {
-            return Err("Preview URLs must use standard HTTP(S) ports".into());
-        }
-        let addresses: Vec<SocketAddr> = match url.host() {
-            Some(url::Host::Ipv4(ip)) => vec![SocketAddr::new(ip.into(), port)],
-            Some(url::Host::Ipv6(ip)) => vec![SocketAddr::new(ip.into(), port)],
-            _ => tokio::net::lookup_host((host, port))
-                .await
-                .map_err(|err| err.to_string())?
-                .collect(),
-        };
-        if addresses.is_empty() || addresses.iter().any(|addr| !public_ip(addr.ip())) {
-            return Err("Preview host must resolve only to public addresses".into());
-        }
-        // Pin validated DNS results and revalidate every redirect to prevent SSRF.
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .resolve_to_addrs(host, &addresses)
-            .timeout(Duration::from_secs(5))
-            .user_agent("MyFeed/1.0 (article preview)")
-            .build()
-            .map_err(|err| err.to_string())?;
-        let mut response = client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|err| err.to_string())?;
+        let mut response = request_public_url(&url).await?;
         if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -118,6 +122,44 @@ async fn fetch_page(mut url: Url) -> Result<(Url, String), String> {
         return Ok((url, String::from_utf8_lossy(&bytes).into_owned()));
     }
     Err("Too many preview redirects".into())
+}
+
+fn soundcloud_redirect(url: &Url, location: &str) -> Result<Url, String> {
+    let target = url.join(location).map_err(|err| err.to_string())?;
+    let target = web_url(target.as_str()).ok_or("Invalid SoundCloud redirect")?;
+    if !matches!(
+        target.host_str(),
+        Some("soundcloud.com" | "www.soundcloud.com")
+    ) || !matches!(
+        (target.scheme(), target.port_or_known_default()),
+        ("https", Some(443))
+    ) {
+        return Err("SoundCloud short link redirected to an unexpected destination".into());
+    }
+    Ok(target)
+}
+
+pub async fn resolve_soundcloud_short_link(raw: &str) -> Result<String, String> {
+    let url = web_url(raw).ok_or("Invalid SoundCloud URL")?;
+    if url.host_str() != Some("on.soundcloud.com") {
+        return Err("Not a SoundCloud short link".into());
+    }
+    let response = tokio::time::timeout(Duration::from_secs(8), request_public_url(&url))
+        .await
+        .map_err(|_| "SoundCloud redirect timed out")??;
+    if !response.status().is_redirection() {
+        return Err(format!(
+            "SoundCloud short link returned {}",
+            response.status()
+        ));
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .ok_or("SoundCloud redirect without Location")?
+        .to_str()
+        .map_err(|err| err.to_string())?;
+    Ok(soundcloud_redirect(&url, location)?.into())
 }
 
 pub async fn fetch(raw: &str) -> Result<LinkPreview, String> {
@@ -215,6 +257,26 @@ mod tests {
             assert!(!public_ip(ip.parse().unwrap()), "{ip}");
         }
         assert!(public_ip("8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn soundcloud_redirect_must_target_the_soundcloud_site() {
+        let short = Url::parse("https://on.soundcloud.com/hMehnTAhsHnIkAIKoi").unwrap();
+        let target = "https://soundcloud.com/whypeopledance/premiere-fantxsma-feat-siam?si=123";
+        assert_eq!(
+            soundcloud_redirect(&short, target).unwrap().as_str(),
+            target
+        );
+        for invalid in [
+            "https://soundcloud.com.evil.example/track",
+            "https://user@soundcloud.com/track",
+            "http://soundcloud.com/track",
+            "https://soundcloud.com:8443/track",
+            "http://127.0.0.1/track",
+            "/another-short-link",
+        ] {
+            assert!(soundcloud_redirect(&short, invalid).is_err(), "{invalid}");
+        }
     }
 
     #[tokio::test]
