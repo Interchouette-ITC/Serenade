@@ -12,8 +12,11 @@ fn post_search_document(post: &Post) -> SearchDocument {
         .field("category", post.category.clone())
 }
 
-pub fn index_upsert(state: &AppState, post: &Post) {
-    let _ = state.index.upsert(post_search_document(post));
+pub fn index_upsert(state: &AppState, post: &Post) -> Result<(), String> {
+    state
+        .index
+        .upsert(post_search_document(post))
+        .map_err(|error| error.to_string())
 }
 
 pub fn index_delete(state: &AppState, id: u64) {

@@ -37,7 +37,7 @@ Symfony Demo / Fast Track: framework forms, security habits, HTML pages - not a 
 - `GET /posts/{id}/comments?after={id}` next approved-comment window; `before={id}` goes back
 - `GET /search?q=` in-memory post search (body + category)
 - `GET /locale/{code}` sticky UI locale cookie (`en` / `fr`); post bodies stay author language
-- `POST /posts` create post (optional allowlisted media)
+- `POST /posts` submits a post for admin approval; signed-in admins publish immediately
 - `POST /posts/{id}/like` public like
 - `POST /posts/{id}/comments` pending comment
 - `/admin` login + pending queue; categories use `serenade-admin` list panel + CRUD under `/admin/categories`
@@ -94,6 +94,10 @@ Approved comments display **10 at a time**, with next/previous controls. Each
 comment request replaces that bounded window instead of indefinitely appending
 comments. New comments still require owner approval.
 
+Visitor posts are kept in a separate moderation queue until an admin approves
+or rejects them. Pending posts and their images are not publicly accessible or
+included in search. Existing published posts remain visible.
+
 Feed reads use primary-key cursors, not OFFSET, and indexed per-post comment
 queries. A reading-session ceiling excludes new insertions from older batches.
 Images are omitted from feed/search SQL projections and HTML: existing base64
@@ -115,4 +119,7 @@ it contains uploads as well as posts and comments. Use your own
 profiler with `MYFEED_PROFILER=0`. No separate upload folder or external service
 is required.
 
-Embeds: YouTube (nocookie embed), SoundCloud, direct image / `.mp4` URLs. See [FORMS.md](FORMS.md), [VIEW.md](VIEW.md), [SECURITY.md](SECURITY.md), [I18N.md](I18N.md), [SEARCH.md](SEARCH.md), and [ADMIN.md](ADMIN.md).
+Embeds: YouTube (nocookie embed), SoundCloud, direct image / `.mp4` URLs.
+SoundCloud short links are resolved when a post is saved. If resolution fails,
+the original URL remains available as a clickable link instead of a broken player.
+See [FORMS.md](FORMS.md), [VIEW.md](VIEW.md), [SECURITY.md](SECURITY.md), [I18N.md](I18N.md), [SEARCH.md](SEARCH.md), and [ADMIN.md](ADMIN.md).

@@ -270,7 +270,7 @@ body.myfeed {
   line-height: 1.55;
 }
 
-.post-body p:last-child {
+.post-body p {
   margin-bottom: 0;
 }
 

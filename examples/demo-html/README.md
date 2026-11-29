@@ -98,7 +98,7 @@ See [`docs-dev/PERF.md`](../../docs-dev/PERF.md) and [hotpath.rs](https://hotpat
 - Composer opens from the top input (Bootstrap collapse)
 - Quill WYSIWYG (bold / lists / links) + emoji toolbar icon
 - Optional image upload (up to 1 MiB) / YouTube / SoundCloud / `.mp4` / image URL
-- Public likes; comments pending until approved
+- Public likes; visitor posts and comments are pending until approved
 - `/admin` cookie login, moderation queue
 - Category CRUD via `serenade-admin` (`/admin/categories`)
 - Admin Edit / Delete on each post (after sign-in); posts show date
@@ -106,7 +106,7 @@ See [`docs-dev/PERF.md`](../../docs-dev/PERF.md) and [hotpath.rs](https://hotpat
 
 ## Admin
 
-Open `/admin`, enter the token (default `myfeed-dev-admin`). Approve comments, manage categories under `/admin/categories` (list / new / edit / delete with CSRF), edit or delete posts. Bearer still works for scripts.
+Open `/admin`, enter the token (default `myfeed-dev-admin`). Approve or reject visitor posts and comments, manage categories under `/admin/categories` (list / new / edit / delete with CSRF), edit or delete posts. Posts submitted while signed in as admin appear immediately. Bearer still works for scripts.
 When `MYFEED_ADMIN_PATH` is set to a different segment, use that segment instead
 of `admin` for the whole admin area. The URL is not authentication; set a strong
 admin token.
