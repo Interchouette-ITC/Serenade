@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_HTML_BYTES"],"fn":["fetch","fetch_page","parse","public_ip","web_url"],"struct":["LinkPreview"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_HTML_BYTES"],"fn":["fetch","fetch_page","parse","public_ip","request_public_url","resolve_soundcloud_short_link","soundcloud_redirect","web_url"],"struct":["LinkPreview"]};
