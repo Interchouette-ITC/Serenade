@@ -634,6 +634,38 @@ mod tests {
     }
 
     #[test]
+    fn existing_soundcloud_profile_posts_render_as_web_links() {
+        use crate::preview::LinkPreview;
+
+        let state = state();
+        let url = "https://soundcloud.com/nativerigo";
+        state.store.add_post(NewPost {
+            body: "<p>Profile</p>".into(),
+            embed_url: Some(url.into()),
+            image_data: None,
+            category: "Work".into(),
+        });
+        for path in ["/", "/posts/1"] {
+            let response = get(&state, path, "", false).unwrap();
+            let html = response.body_str().unwrap();
+            assert!(html.contains(&format!("href=\"{url}\"")));
+            assert!(!html.contains("w.soundcloud.com/player/"));
+        }
+        state
+            .store
+            .save_link_preview(
+                url,
+                &LinkPreview {
+                    title: "RIGO".into(),
+                    image_url: None,
+                },
+            )
+            .unwrap();
+        let response = get(&state, "/posts/1", "", false).unwrap();
+        assert!(response.body_str().unwrap().contains("RIGO"));
+    }
+
+    #[test]
     fn visitor_posts_stay_private_until_admin_approval() {
         use serenade_security::CsrfTokenManager;
 
