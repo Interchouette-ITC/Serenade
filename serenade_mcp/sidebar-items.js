@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["WEBMCP_SCRIPT_PATH"],"fn":["csrf_meta_tag","default_input_schema","filter_by_exposure","form_tool_marker","head_tags","safety_hints_for_method","version","webmcp_script_source"],"struct":["SafetyHints","ToolExposure","ToolRow"]};
