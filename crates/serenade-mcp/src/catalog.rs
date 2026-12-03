@@ -101,6 +101,9 @@ impl ToolRow {
 }
 
 /// Default argument schema: path params from `{name}` segments, plus query/body bags.
+///
+/// When the route has placeholders, the top-level `path` object is required so
+/// clients cannot validate an empty `{}` and still omit path args.
 #[must_use]
 pub fn default_input_schema(path: &str) -> Value {
     let mut path_props = serde_json::Map::new();
@@ -109,7 +112,8 @@ pub fn default_input_schema(path: &str) -> Value {
         path_props.insert(param.clone(), json!({ "type": "string" }));
         required.push(Value::String(param));
     }
-    json!({
+    let has_path_params = !required.is_empty();
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "path": {
@@ -120,7 +124,11 @@ pub fn default_input_schema(path: &str) -> Value {
             "query": { "type": "object" },
             "body": { "type": "object" }
         }
-    })
+    });
+    if has_path_params {
+        schema["required"] = json!(["path"]);
+    }
+    schema
 }
 
 fn path_template_params(path: &str) -> Vec<String> {
@@ -184,6 +192,9 @@ mod tests {
             .expect("required");
         assert!(required.iter().any(|v| v == "id"));
         assert!(required.iter().any(|v| v == "sku"));
+        assert_eq!(row.input_schema["required"], json!(["path"]));
+        let plain = ToolRow::new("list", "List", "GET", "/items", ToolExposure::both());
+        assert!(plain.input_schema.get("required").is_none());
     }
 
     #[test]

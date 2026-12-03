@@ -64,7 +64,9 @@ let remote_only = filter_by_exposure(&[row], true, false);
 Serve the shim bytes from `webmcp_script_source` at `WEBMCP_SCRIPT_PATH` (or
 your own path). Serve a JSON array (or `{ "tools": [...] }`) of opted-in
 WebMCP tools at the tools URL. When `document.modelContext` /
-`navigator.modelContext` is missing, the shim does nothing.
+`navigator.modelContext` is missing, the shim does nothing. Registration uses
+the draft `registerTool` / `waitForToolsUntil` APIs, with `provideContext` as a
+fallback for experimental UAs that only expose that shape.
 
 ## Auth posture
 

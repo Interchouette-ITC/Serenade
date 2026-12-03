@@ -2,6 +2,10 @@
 //!
 //! `WebMCP` is a W3C community-group draft. Browsers may lack `modelContext`.
 //! The shim no-ops silently when unsupported.
+//!
+//! Registration follows the draft [`ModelContext::registerTool`] path (and
+//! [`waitForToolsUntil`] while tools load). If an experimental UA only exposes
+//! `provideContext({ tools })`, that path is used as a fallback.
 
 use std::fmt::Write as _;
 
@@ -98,24 +102,27 @@ pub fn webmcp_script_source(tools_json_path: &str) -> String {
     }}
     return window.confirm(tool.description || tool.name);
   }}
-  function register(tool) {{
-    var api = ctx();
-    if (!api || typeof api.registerTool !== "function") return;
-    api.registerTool({{
+  function substitutePath(template, pathArgs) {{
+    var path = template || "/";
+    if (pathArgs) {{
+      Object.keys(pathArgs).forEach(function (k) {{
+        path = path.split("{{" + k + "}}").join(encodeURIComponent(String(pathArgs[k])));
+      }});
+    }}
+    return path;
+  }}
+  function buildTool(tool) {{
+    return {{
       name: tool.name,
       description: tool.description || "",
       inputSchema: tool.inputSchema || {{ type: "object", properties: {{}} }},
       annotations: tool.annotations || {{}},
-      execute: async function (args, signal) {{
+      execute: async function (args, options) {{
+        var signal = options && options.signal;
         var ok = await Promise.resolve(confirmDestructive(tool));
         if (!ok) return {{ content: [{{ type: "text", text: "cancelled" }}], isError: true }};
         var method = (tool.method || "GET").toUpperCase();
-        var path = tool.path || "/";
-        if (args && args.path) {{
-          Object.keys(args.path).forEach(function (k) {{
-            path = path.replace("{{" + k + "}}", encodeURIComponent(String(args.path[k])));
-          }});
-        }}
+        var path = substitutePath(tool.path, args && args.path);
         if (path.indexOf("{{") !== -1) {{
           return {{ content: [{{ type: "text", text: "missing path params" }}], isError: true }};
         }}
@@ -141,16 +148,30 @@ pub fn webmcp_script_source(tools_json_path: &str) -> String {
         var text = await resp.text();
         return {{ content: [{{ type: "text", text: text }}], isError: !resp.ok }};
       }}
-    }});
+    }};
+  }}
+  function registerAll(tools) {{
+    var api = ctx();
+    if (!api) return;
+    var list = (Array.isArray(tools) ? tools : tools.tools || []).map(buildTool);
+    if (typeof api.registerTool === "function") {{
+      var done = Promise.allSettled(list.map(function (t) {{ return api.registerTool(t); }}));
+      if (typeof api.waitForToolsUntil === "function") api.waitForToolsUntil(done);
+      return;
+    }}
+    if (typeof api.provideContext === "function") {{
+      api.provideContext({{ tools: list }});
+    }}
   }}
   if (!ctx()) return;
-  fetch(toolsUrl, {{ credentials: "same-origin" }})
+  var loading = fetch(toolsUrl, {{ credentials: "same-origin" }})
     .then(function (r) {{ return r.ok ? r.json() : []; }})
     .then(function (tools) {{
       if (!ctx()) return;
-      (Array.isArray(tools) ? tools : tools.tools || []).forEach(register);
+      registerAll(tools);
     }})
     .catch(function () {{}});
+  if (ctx() && typeof ctx().waitForToolsUntil === "function") ctx().waitForToolsUntil(loading);
 }})();
 "#
     )
@@ -196,6 +217,10 @@ mod tests {
         assert!(js.contains("/v1/webmcp/tools.json"));
         assert!(js.contains("modelContext"));
         assert!(js.contains("if (!ctx()) return;"));
+        assert!(js.contains("registerTool"));
+        assert!(js.contains("waitForToolsUntil"));
+        assert!(js.contains("provideContext"));
+        assert!(js.contains(r#".split("{" + k + "}").join("#));
         let escaped = webmcp_script_source(r#"/path"with'quotes"#);
         assert!(escaped.contains(r#""/path\"with'quotes""#));
     }

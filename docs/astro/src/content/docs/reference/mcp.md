@@ -1,6 +1,6 @@
 ---
 title: "MCP and WebMCP (app-owned)"
-description: "Serenade stays HTTP-agnostic. Applications that want Model Context Protocol surfaces own the transport, tool opt-in list, and auth. This guide describes the supported pattern and t"
+description: "Serenade stays HTTP-agnostic. Applications that want Model Context Protocol surfaces own the transport, tool opt-in list, and auth. This guide describes the supported pattern and the helpers in serenade-mcp."
 ---
 
 Serenade stays HTTP-agnostic. Applications that want Model Context Protocol
@@ -67,7 +67,9 @@ let remote_only = filter_by_exposure(&[row], true, false);
 Serve the shim bytes from `webmcp_script_source` at `WEBMCP_SCRIPT_PATH` (or
 your own path). Serve a JSON array (or `{ "tools": [...] }`) of opted-in
 WebMCP tools at the tools URL. When `document.modelContext` /
-`navigator.modelContext` is missing, the shim does nothing.
+`navigator.modelContext` is missing, the shim does nothing. Registration uses
+the draft `registerTool` / `waitForToolsUntil` APIs, with `provideContext` as a
+fallback for experimental UAs that only expose that shape.
 
 ## Auth posture
 
