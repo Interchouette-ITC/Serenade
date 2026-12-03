@@ -47,6 +47,8 @@ pub fn form_tool_marker(name: &str, description: &str) -> String {
 /// `tools_json_path` (default `/_serenade/webmcp/tools.json`).
 #[must_use]
 pub fn webmcp_script_source(tools_json_path: &str) -> String {
+    // `Value::String` always renders a JSON string literal (no `Result`).
+    let tools_json = serde_json::Value::String(tools_json_path.to_owned()).to_string();
     format!(
         r#"(function () {{
   "use strict";
@@ -121,9 +123,7 @@ pub fn webmcp_script_source(tools_json_path: &str) -> String {
     }})
     .catch(function () {{}});
 }})();
-"#,
-        tools_json = serde_json::to_string(tools_json_path)
-            .unwrap_or_else(|_| "\"/_serenade/webmcp/tools.json\"".into()),
+"#
     )
 }
 
@@ -139,10 +139,21 @@ mod tests {
     }
 
     #[test]
+    fn csrf_meta_empty_without_token() {
+        assert_eq!(csrf_meta_tag(None), "");
+        assert_eq!(csrf_meta_tag(Some("")), "");
+        let html = head_tags(None, WEBMCP_SCRIPT_PATH);
+        assert!(!html.contains("csrf-token"));
+        assert!(html.contains(WEBMCP_SCRIPT_PATH));
+    }
+
+    #[test]
     fn script_mentions_tools_url() {
         let js = webmcp_script_source("/v1/webmcp/tools.json");
         assert!(js.contains("/v1/webmcp/tools.json"));
         assert!(js.contains("modelContext"));
+        let escaped = webmcp_script_source(r#"/path"with'quotes"#);
+        assert!(escaped.contains(r#""/path\"with'quotes""#));
     }
 
     #[test]
