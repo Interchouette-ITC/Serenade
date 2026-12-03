@@ -9,7 +9,7 @@ RustaShop application
 ├── Serenade kernel (lifecycle, DI, events, HTTP foundation, …)
 ├── Serenade + RustaShop bundles
 ├── Chosen persistence (SQLx | SeaORM | Diesel spike)
-├── Chosen HTTP adapters (Actix commerce API; Axum reserved for MCP)
+├── Chosen HTTP adapters (Actix commerce API; Axum MCP sidecar via rmcp)
 └── UIs (Angular, rangular/Leptos) on OpenAPI + realtime
 ```
 

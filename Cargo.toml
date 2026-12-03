@@ -36,6 +36,7 @@ members = [
     "crates/serenade-session",
     "crates/serenade-observability",
     "crates/serenade-openapi",
+    "crates/serenade-mcp",
     "crates/serenade-component-host",
     "crates/serenade-sandbox",
     "crates/serenade-translation",

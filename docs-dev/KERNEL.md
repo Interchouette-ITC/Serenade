@@ -29,6 +29,7 @@ Cross-cutting infrastructure Serenade owns. Products register domain services an
 | **Contracts** | Stable traits for persistence, clock, id generation, etc. |
 | **Observability** | Structured logging conventions (Monolog-like channels / `var/log` layout); tracing/metrics hooks |
 | **OpenAPI** | Document helpers + optional explorer UIs (`serenade-openapi`; apps own path schemas) |
+| **MCP helpers** | App-owned MCP / WebMCP annotations and head tags (`serenade-mcp`; apps own transport) |
 | **Testing** | Kernel test harness, fake container, event assertion helpers |
 
 ## Lifecycle
