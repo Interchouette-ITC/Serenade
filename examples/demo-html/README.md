@@ -98,6 +98,7 @@ See [`docs-dev/PERF.md`](../../docs-dev/PERF.md) and [hotpath.rs](https://hotpat
 - Composer opens from the top input (Bootstrap collapse)
 - Quill WYSIWYG (bold / lists / links) + emoji toolbar icon
 - Optional image upload (up to 1 MiB) / YouTube / SoundCloud / `.mp4` / image URL
+- SoundCloud tracks and playlists embed a player; profiles and other pages use link previews.
 - Public likes; visitor posts and comments are pending until approved
 - `/admin` cookie login, moderation queue
 - Category CRUD via `serenade-admin` (`/admin/categories`)
