@@ -42,6 +42,7 @@ tree.
 | [SCHEDULER.md](SCHEDULER.md)     | Scheduler triggers, handlers, console, DI         |
 | [OBSERVABILITY.md](OBSERVABILITY.md) | Tracing init, channels, `var/log` file sinks    |
 | [OPENAPI.md](OPENAPI.md)             | utoipa helpers; Swagger / Redoc / RapiDoc / Scalar |
+| [MCP.md](MCP.md)                     | App-owned MCP / WebMCP helpers (`serenade-mcp`); sidecar pattern |
 | [ERRORS.md](ERRORS.md)       | `thiserror` / Display / Debug / API error habits       |
 | [BUNDLES.md](BUNDLES.md)     | Bundle model; admin CRUD is not FrameworkBundle        |
 | [ADMIN.md](ADMIN.md)         | Optional `serenade-admin` CRUD (MyFeed categories dogfood) |

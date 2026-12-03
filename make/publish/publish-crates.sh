@@ -39,7 +39,7 @@ CURL_TIMEOUTS=(--connect-timeout 10 --max-time 30)
 DEFAULT_CRATES=(
   serenade-component-host serenade-contracts serenade-di serenade-expression
   serenade-filesystem serenade-finder serenade-http serenade-kernel serenade-messenger
-  serenade-openapi serenade-process serenade-sandbox serenade-search serenade-serializer
+  serenade-mcp serenade-openapi serenade-process serenade-sandbox serenade-search serenade-serializer
   serenade-string
   serenade-cache serenade-config serenade-console serenade-event serenade-http-actix
   serenade-http-axum serenade-http-client serenade-lock serenade-mailer serenade-minify

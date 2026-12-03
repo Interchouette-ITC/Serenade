@@ -7647,6 +7647,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "serenade-mcp"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "serenade-messenger"
 version = "1.0.0"
 dependencies = [
