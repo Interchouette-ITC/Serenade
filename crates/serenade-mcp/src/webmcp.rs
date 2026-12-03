@@ -178,8 +178,8 @@ mod tests {
 
     #[test]
     fn csrf_meta_escapes_attribute() {
-        let html = csrf_meta_tag(Some(r#"ab"c&d<e>"#));
-        assert!(html.contains("content=\"ab&quot;c&amp;d&lt;e&gt;\""));
+        let html = csrf_meta_tag(Some(r#"ab"c&d<e>'f"#));
+        assert!(html.contains("content=\"ab&quot;c&amp;d&lt;e&gt;&#39;f\""));
         assert!(!html.contains(r#"content="ab"c"#));
     }
 

@@ -194,4 +194,18 @@ mod tests {
         assert!(json.get("input_schema").is_none());
         assert_eq!(json["annotations"]["readOnlyHint"], true);
     }
+
+    #[test]
+    fn with_input_schema_replaces_default() {
+        let custom = json!({ "type": "object", "properties": { "q": { "type": "string" } } });
+        let row = ToolRow::new("search", "Search", "GET", "/search", ToolExposure::both())
+            .with_input_schema(custom.clone());
+        assert_eq!(row.input_schema, custom);
+    }
+
+    #[test]
+    fn path_template_skips_empty_duplicates_and_unclosed() {
+        assert_eq!(path_template_params("/items/{}/x/{id}/{id}/{"), vec!["id"]);
+        assert_eq!(path_template_params("/broken/{id"), Vec::<String>::new());
+    }
 }
