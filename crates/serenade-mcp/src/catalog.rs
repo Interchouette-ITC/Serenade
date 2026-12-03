@@ -1,6 +1,7 @@
 //! Opt-in tool catalog rows shared by remote MCP and `WebMCP` projections.
 
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::annotations::{SafetyHints, safety_hints_for_method};
 
@@ -43,7 +44,10 @@ impl ToolExposure {
 }
 
 /// One opt-in tool description apps can serialize into `tools/list` or `WebMCP` `tools.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+///
+/// `PartialEq` only: `input_schema` is `serde_json::Value`, which is not `Eq`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct ToolRow {
     /// Stable tool name (`snake_case`).
     pub name: String,
@@ -57,10 +61,14 @@ pub struct ToolRow {
     pub exposure: ToolExposure,
     /// Derived safety hints.
     pub annotations: SafetyHints,
+    /// JSON Schema for tool arguments (`path` / `query` / `body`).
+    #[serde(rename = "inputSchema")]
+    pub input_schema: Value,
 }
 
 impl ToolRow {
-    /// Builds a row and fills annotations from `method`.
+    /// Builds a row, fills annotations from `method`, and a default `inputSchema`
+    /// that declares `{path}` template params plus empty `query` / `body` objects.
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -70,16 +78,66 @@ impl ToolRow {
         exposure: ToolExposure,
     ) -> Self {
         let method = method.into();
+        let path = path.into();
         let annotations = safety_hints_for_method(&method);
+        let input_schema = default_input_schema(&path);
         Self {
             name: name.into(),
             description: description.into(),
             method,
-            path: path.into(),
+            path,
             exposure,
             annotations,
+            input_schema,
         }
     }
+
+    /// Replaces the default `inputSchema` with an app-provided schema.
+    #[must_use]
+    pub fn with_input_schema(mut self, schema: Value) -> Self {
+        self.input_schema = schema;
+        self
+    }
+}
+
+/// Default argument schema: path params from `{name}` segments, plus query/body bags.
+#[must_use]
+pub fn default_input_schema(path: &str) -> Value {
+    let mut path_props = serde_json::Map::new();
+    let mut required = Vec::new();
+    for param in path_template_params(path) {
+        path_props.insert(param.clone(), json!({ "type": "string" }));
+        required.push(Value::String(param));
+    }
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "object",
+                "properties": path_props,
+                "required": required,
+            },
+            "query": { "type": "object" },
+            "body": { "type": "object" }
+        }
+    })
+}
+
+fn path_template_params(path: &str) -> Vec<String> {
+    let mut params = Vec::new();
+    let mut rest = path;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        let name = after[..end].trim();
+        if !name.is_empty() && !params.iter().any(|p| p == name) {
+            params.push(name.to_owned());
+        }
+        rest = &after[end + 1..];
+    }
+    params
 }
 
 /// Keeps rows that opt into remote MCP.
@@ -107,5 +165,33 @@ mod tests {
         assert_eq!(filter_by_exposure(&rows, true, false).len(), 2);
         assert_eq!(filter_by_exposure(&rows, false, true).len(), 2);
         assert_eq!(filter_by_exposure(&rows, true, true).len(), 3);
+    }
+
+    #[test]
+    fn default_schema_lists_path_params() {
+        let row = ToolRow::new(
+            "get",
+            "Get",
+            "GET",
+            "/items/{id}/sku/{sku}",
+            ToolExposure::both(),
+        );
+        let path_props = &row.input_schema["properties"]["path"]["properties"];
+        assert_eq!(path_props["id"]["type"], "string");
+        assert_eq!(path_props["sku"]["type"], "string");
+        let required = row.input_schema["properties"]["path"]["required"]
+            .as_array()
+            .expect("required");
+        assert!(required.iter().any(|v| v == "id"));
+        assert!(required.iter().any(|v| v == "sku"));
+    }
+
+    #[test]
+    fn serializes_input_schema_camel_case_key() {
+        let row = ToolRow::new("list", "List", "GET", "/items", ToolExposure::both());
+        let json = serde_json::to_value(&row).expect("serialize");
+        assert!(json.get("inputSchema").is_some());
+        assert!(json.get("input_schema").is_none());
+        assert_eq!(json["annotations"]["readOnlyHint"], true);
     }
 }

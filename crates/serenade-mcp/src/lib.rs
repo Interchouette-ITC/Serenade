@@ -13,7 +13,7 @@ mod catalog;
 mod webmcp;
 
 pub use annotations::{SafetyHints, safety_hints_for_method};
-pub use catalog::{ToolExposure, ToolRow, filter_by_exposure};
+pub use catalog::{ToolExposure, ToolRow, default_input_schema, filter_by_exposure};
 pub use webmcp::{
     WEBMCP_SCRIPT_PATH, csrf_meta_tag, form_tool_marker, head_tags, webmcp_script_source,
 };

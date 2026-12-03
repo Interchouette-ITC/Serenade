@@ -3,7 +3,11 @@
 use serde::Serialize;
 
 /// Hints agents and UIs use before calling a tool.
+///
+/// Serialized as camelCase (`readOnlyHint`, `destructiveHint`, `consequentialHint`)
+/// so remote MCP and the browser shim share the same wire names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SafetyHints {
     /// True when the HTTP method is a pure read (`GET` / `HEAD`).
     pub read_only_hint: bool,
@@ -65,5 +69,14 @@ mod tests {
         assert!(!hints.read_only_hint);
         assert!(!hints.destructive_hint);
         assert!(hints.consequential_hint);
+    }
+
+    #[test]
+    fn serializes_camel_case_for_shim() {
+        let json = serde_json::to_value(safety_hints_for_method("DELETE")).expect("serialize");
+        assert_eq!(json["destructiveHint"], true);
+        assert_eq!(json["consequentialHint"], true);
+        assert_eq!(json["readOnlyHint"], false);
+        assert!(json.get("destructive_hint").is_none());
     }
 }

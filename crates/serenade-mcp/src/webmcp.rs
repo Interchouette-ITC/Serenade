@@ -8,11 +8,33 @@ use std::fmt::Write as _;
 /// Conventional same-origin path apps may serve for the shim script.
 pub const WEBMCP_SCRIPT_PATH: &str = "/_serenade/webmcp.js";
 
+/// Escapes a value for a double-quoted HTML attribute (`&`, `<`, `>`, `"`, `'`).
+fn escape_attr(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Neutralizes `--` so values stay inside an HTML comment.
+fn sanitize_comment_text(input: &str) -> String {
+    input.replace("--", "- -")
+}
+
 /// CSRF meta tag when a token is available.
 #[must_use]
 pub fn csrf_meta_tag(token: Option<&str>) -> String {
     match token {
         Some(token) if !token.is_empty() => {
+            let token = escape_attr(token);
             format!(r#"<meta name="csrf-token" content="{token}">"#)
         }
         _ => String::new(),
@@ -31,13 +53,19 @@ pub fn head_tags(csrf_token: Option<&str>, script_src: &str) -> String {
         out.push_str(&meta);
         out.push('\n');
     }
+    let script_src = escape_attr(script_src);
     let _ = write!(out, r#"<script src="{script_src}" defer></script>"#);
     out
 }
 
 /// HTML comment marker apps can embed in a form for `WebMCP` form-tool discovery.
+///
+/// `name` and `description` have `--` sequences neutralized so they cannot close
+/// the comment early.
 #[must_use]
 pub fn form_tool_marker(name: &str, description: &str) -> String {
+    let name = sanitize_comment_text(name);
+    let description = sanitize_comment_text(description);
     format!(r#"<!-- serenade-webmcp-tool name="{name}" description="{description}" -->"#)
 }
 
@@ -115,6 +143,7 @@ pub fn webmcp_script_source(tools_json_path: &str) -> String {
       }}
     }});
   }}
+  if (!ctx()) return;
   fetch(toolsUrl, {{ credentials: "same-origin" }})
     .then(function (r) {{ return r.ok ? r.json() : []; }})
     .then(function (tools) {{
@@ -148,10 +177,25 @@ mod tests {
     }
 
     #[test]
+    fn csrf_meta_escapes_attribute() {
+        let html = csrf_meta_tag(Some(r#"ab"c&d<e>"#));
+        assert!(html.contains("content=\"ab&quot;c&amp;d&lt;e&gt;\""));
+        assert!(!html.contains(r#"content="ab"c"#));
+    }
+
+    #[test]
+    fn head_tags_escape_script_src() {
+        let html = head_tags(None, r#"/x"onload=alert(1)"#);
+        assert!(html.contains(r#"src="/x&quot;onload=alert(1)""#));
+        assert!(!html.contains(r#"src="/x"onload"#));
+    }
+
+    #[test]
     fn script_mentions_tools_url() {
         let js = webmcp_script_source("/v1/webmcp/tools.json");
         assert!(js.contains("/v1/webmcp/tools.json"));
         assert!(js.contains("modelContext"));
+        assert!(js.contains("if (!ctx()) return;"));
         let escaped = webmcp_script_source(r#"/path"with'quotes"#);
         assert!(escaped.contains(r#""/path\"with'quotes""#));
     }
@@ -161,5 +205,15 @@ mod tests {
         let m = form_tool_marker("add_todo", "Add item");
         assert!(m.contains("add_todo"));
         assert!(m.contains("Add item"));
+    }
+
+    #[test]
+    fn form_marker_neutralizes_comment_breakers() {
+        let m = form_tool_marker("a-->b", "x--y");
+        assert_eq!(
+            m,
+            r#"<!-- serenade-webmcp-tool name="a- ->b" description="x- -y" -->"#
+        );
+        assert_eq!(m.matches("-->").count(), 1);
     }
 }

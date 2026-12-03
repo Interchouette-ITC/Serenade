@@ -9,10 +9,10 @@ and is not covered here.
 
 ## Remote MCP vs WebMCP
 
-| Surface | Agent | Credential | Typical URL |
-| --- | --- | --- | --- |
-| Remote MCP | IDE / server agent | Bearer (or stdio local trust) | `https://app.example/mcp` or `https://mcp.app.example` |
-| WebMCP | Agent in the browser tab | Session cookie + CSRF | Same-origin script + `tools.json` |
+| Surface    | Agent                    | Credential                    | Typical URL                                            |
+| ---------- | ------------------------ | ----------------------------- | ------------------------------------------------------ |
+| Remote MCP | IDE / server agent       | Bearer (or stdio local trust) | `https://app.example/mcp` or `https://mcp.app.example` |
+| WebMCP     | Agent in the browser tab | Session cookie + CSRF         | Same-origin script + `tools.json`                      |
 
 Do not collapse the two. A tool safe for a bearer agent is not automatically
 safe for a browser agent (and the reverse).
@@ -48,9 +48,11 @@ let row = ToolRow::new(
     "list_items",
     "List items",
     "GET",
-    "/api/items",
+    "/api/items/{id}",
     ToolExposure::both(),
 );
+// Default `inputSchema` lists `{id}` under `path`; override with `with_input_schema`.
+assert!(row.input_schema["properties"]["path"]["properties"]["id"].is_object());
 assert!(safety_hints_for_method("GET").read_only_hint);
 
 // Browser layout head:
