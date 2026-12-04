@@ -17,7 +17,7 @@ Symfony-oriented application framework for Rust. **Not** Rails-style, **not** Dj
 
 Serenade does **not** impose SQLx, SeaORM, Diesel, or Actix vs Axum for your product HTTP surface. It provides architecture, contracts, and reusable components; the application chooses persistence and UI stacks. Cargo stays the package manager; Serenade owns composition (bundles, recipes, console).
 
-Website: <https://serenade.rs> | Guides: <https://docs.serenade.rs>
+Website: <https://serenade.rs> | Guides: <https://docs.serenade.rs> | Live demo: [MyFeed](https://myfeed.serenade.rs/)
 
 **Primary consumer:** [rustashop](https://github.com/Interchouette-ITC/rustashop) - commerce product on Serenade, the way [PrestaShop](https://www.prestashop.com/) builds on [Symfony](https://symfony.com/).
 
@@ -48,13 +48,13 @@ in [`../examples/framework-consumer`](../examples/framework-consumer).
 
 ### Crate organization
 
-| Layer | Packages |
-| --- | --- |
-| Facade | `serenade-framework`: curated re-exports behind features |
-| Foundations | `serenade-kernel`, `serenade-config`, `serenade-di`, `serenade-event`, `serenade-bundle`, `serenade-contracts` |
-| Components | `serenade-http`, `serenade-session`, `serenade-security`, `serenade-validator`, `serenade-messenger`, `serenade-mailer`, `serenade-view`, `serenade-form`, … |
-| Adapters | `serenade-http-actix`, `serenade-http-axum`, reqwest (`http-client-reqwest`), SMTP / ESP mail, Redis stores, Leptos SSR / hydration |
-| Tooling | `serenade-cli` (the `serenade` executable), `serenade-testing`, `serenade-profiler` |
+| Layer       | Packages                                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Facade      | `serenade-framework`: curated re-exports behind features                                                                                                     |
+| Foundations | `serenade-kernel`, `serenade-config`, `serenade-di`, `serenade-event`, `serenade-bundle`, `serenade-contracts`                                               |
+| Components  | `serenade-http`, `serenade-session`, `serenade-security`, `serenade-validator`, `serenade-messenger`, `serenade-mailer`, `serenade-view`, `serenade-form`, … |
+| Adapters    | `serenade-http-actix`, `serenade-http-axum`, reqwest (`http-client-reqwest`), SMTP / ESP mail, Redis stores, Leptos SSR / hydration                          |
+| Tooling     | `serenade-cli` (the `serenade` executable), `serenade-testing`, `serenade-profiler`                                                                          |
 
 Every `serenade-*` crate is published independently on crates.io and can be used directly;
 crates outside the facade surface (for example `serenade-cache`, `serenade-workflow`,
@@ -81,6 +81,26 @@ Serenade views are engine neutral. To author templates with
 on it. See [`../docs-dev/VIEW.md`](../docs-dev/VIEW.md) and
 [`../examples/demo-universal`](../examples/demo-universal).
 
+### MyFeed (simple HTML demo)
+
+[MyFeed](https://myfeed.serenade.rs/) is the beginner server-rendered example:
+an open public wall with forms, CSRF, Bootstrap, and Quill. Source lives in
+[`../examples/demo-html`](../examples/demo-html); run it locally with `make html`.
+Guide: [`../docs-dev/MYFEED.md`](../docs-dev/MYFEED.md).
+
+### Documentation MCP
+
+For coding agents, install the separate
+[serenade-rangular-mcp](https://github.com/Interchouette-ITC/serenade-rangular-mcp)
+binary. It ships embedded Serenade and Rangular documentation (search, browse,
+section read) and Rangular template diagnostics over stdio or Streamable HTTP.
+It does not replace app-owned MCP/WebMCP surfaces; those stay in your product
+via [`serenade-mcp`](../crates/serenade-mcp) ([`../docs-dev/MCP.md`](../docs-dev/MCP.md)).
+
+```bash
+cargo install --locked serenade-rangular-mcp
+```
+
 ### Supported Rust
 
 The minimum supported Rust version is **1.100** (`rust-version` in the root `Cargo.toml`),
@@ -89,17 +109,17 @@ checked in CI. Raising it is a minor-version change and is noted in the
 
 ## What you get today
 
-| Piece | Role |
-| --- | --- |
-| Kernel / lifecycle | Boot, environment, bundle order, shutdown |
-| DI + events | Container, tagged services, sync dispatcher |
-| Config | TOML-first packages (`config/packages/*.toml`); YAML still loadable |
-| Contracts | Repository / `UnitOfWork` traits (no DB driver in core) |
-| HTTP + routing | Framework-agnostic request path + matcher |
-| HTTP adapters | Actix (`from_actix` / `to_actix` / `dispatch` / **`listen(addr, AsyncHttpKernel)`**) and Axum |
-| Console | `bin/console` analogue (`serenade:about`, `debug:container`, `--interactive`) |
-| Scaffolding CLI | `serenade new` / `recipe` / **`serenade tui`** (ratatui recipe picker) |
-| Make aliases | `make serenade`, `make tui`, `make console`, `make ci`, … |
+| Piece              | Role                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| Kernel / lifecycle | Boot, environment, bundle order, shutdown                                                     |
+| DI + events        | Container, tagged services, sync dispatcher                                                   |
+| Config             | TOML-first packages (`config/packages/*.toml`); YAML still loadable                           |
+| Contracts          | Repository / `UnitOfWork` traits (no DB driver in core)                                       |
+| HTTP + routing     | Framework-agnostic request path + matcher                                                     |
+| HTTP adapters      | Actix (`from_actix` / `to_actix` / `dispatch` / **`listen(addr, AsyncHttpKernel)`**) and Axum |
+| Console            | `bin/console` analogue (`serenade:about`, `debug:container`, `--interactive`)                 |
+| Scaffolding CLI    | `serenade new` / `recipe` / **`serenade tui`** (ratatui recipe picker)                        |
+| Make aliases       | `make serenade`, `make tui`, `make console`, `make ci`, …                                     |
 
 ```text
 App (domain + adapters)
@@ -158,23 +178,26 @@ See [`../docs-dev/KERNEL.md`](../docs-dev/KERNEL.md).
 
 ## Docs
 
-| Doc | Topic |
-| --- | --- |
-| [`../docs-dev/README.md`](../docs-dev/README.md) | Developer docs index |
-| [`../docs-dev/VISION.md`](../docs-dev/VISION.md) | Symfony analogy, non-goals |
-| [`../docs-dev/KERNEL.md`](../docs-dev/KERNEL.md) | Components + HTTP adapters |
-| [`../docs-dev/CONSOLE.md`](../docs-dev/CONSOLE.md) | Console Application |
-| [`../docs-dev/RECIPES.md`](../docs-dev/RECIPES.md) | Flex-like recipes + `serenade` CLI |
-| [`../docs-dev/BUNDLES.md`](../docs-dev/BUNDLES.md) | Bundles and extensions |
-| [`../docs-dev/WASM.md`](../docs-dev/WASM.md) | Wasm host plumbing (wasmtime CM + Wasmer WASIX) |
-| [`../docs-dev/PERSISTENCE.md`](../docs-dev/PERSISTENCE.md) | Contracts, adapters, domain vs hooks |
-| [`../docs-dev/RUSTASHOP.md`](../docs-dev/RUSTASHOP.md) | Illustrative application layout |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release notes per version |
-| [`RELEASING.md`](RELEASING.md) | crates.io publication, stable release workflow, resuming |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Lint bar, Make layout, PR habits |
-| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Community standards |
-| [`SECURITY.md`](SECURITY.md) | Vulnerability reporting |
-| [`brand/`](brand/) | Brand assets |
+| Doc                                                                                 | Topic                                                    |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`../docs-dev/README.md`](../docs-dev/README.md)                                    | Developer docs index                                     |
+| [`../docs-dev/VISION.md`](../docs-dev/VISION.md)                                    | Symfony analogy, non-goals                               |
+| [`../docs-dev/KERNEL.md`](../docs-dev/KERNEL.md)                                    | Components + HTTP adapters                               |
+| [`../docs-dev/CONSOLE.md`](../docs-dev/CONSOLE.md)                                  | Console Application                                      |
+| [`../docs-dev/RECIPES.md`](../docs-dev/RECIPES.md)                                  | Flex-like recipes + `serenade` CLI                       |
+| [`../docs-dev/BUNDLES.md`](../docs-dev/BUNDLES.md)                                  | Bundles and extensions                                   |
+| [`../docs-dev/WASM.md`](../docs-dev/WASM.md)                                        | Wasm host plumbing (wasmtime CM + Wasmer WASIX)          |
+| [`../docs-dev/PERSISTENCE.md`](../docs-dev/PERSISTENCE.md)                          | Contracts, adapters, domain vs hooks                     |
+| [`../docs-dev/MYFEED.md`](../docs-dev/MYFEED.md)                                    | MyFeed HTML demo (`examples/demo-html`)                  |
+| [`../docs-dev/MCP.md`](../docs-dev/MCP.md)                                          | App-owned MCP / WebMCP helpers (`serenade-mcp`)          |
+| [serenade-rangular-mcp](https://github.com/Interchouette-ITC/serenade-rangular-mcp) | Coding-agent docs MCP (separate product)                 |
+| [`../docs-dev/RUSTASHOP.md`](../docs-dev/RUSTASHOP.md)                              | Illustrative application layout                          |
+| [`CHANGELOG.md`](CHANGELOG.md)                                                      | Release notes per version                                |
+| [`RELEASING.md`](RELEASING.md)                                                      | crates.io publication, stable release workflow, resuming |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md)                                                | Lint bar, Make layout, PR habits                         |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                          | Community standards                                      |
+| [`SECURITY.md`](SECURITY.md)                                                        | Vulnerability reporting                                  |
+| [`brand/`](brand/)                                                                  | Brand assets                                             |
 
 ## Contributing
 
@@ -191,14 +214,14 @@ See [`../docs-dev/KERNEL.md`](../docs-dev/KERNEL.md).
 
 **Serenade** stands on excellent open-source projects:
 
-| Project | Role here |
-| --- | --- |
-| [Rust](https://www.rust-lang.org/) | Kernel crates and contracts |
-| [Tokio](https://tokio.rs/) | Async runtime for HTTP and workers |
-| [clap](https://docs.rs/clap) / [cling](https://docs.rs/cling) | Scaffolding CLI |
-| [ratatui](https://ratatui.rs/) | Console / recipe TUI surfaces |
-| [Actix Web](https://actix.rs/) | First HTTP adapter |
-| [Symfony](https://symfony.com/) (conceptual) | Architectural inspiration |
+| Project                                                       | Role here                          |
+| ------------------------------------------------------------- | ---------------------------------- |
+| [Rust](https://www.rust-lang.org/)                            | Kernel crates and contracts        |
+| [Tokio](https://tokio.rs/)                                    | Async runtime for HTTP and workers |
+| [clap](https://docs.rs/clap) / [cling](https://docs.rs/cling) | Scaffolding CLI                    |
+| [ratatui](https://ratatui.rs/)                                | Console / recipe TUI surfaces      |
+| [Actix Web](https://actix.rs/)                                | First HTTP adapter                 |
+| [Symfony](https://symfony.com/) (conceptual)                  | Architectural inspiration          |
 
 Thank you to their maintainers and communities.
 
