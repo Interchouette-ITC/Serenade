@@ -62,13 +62,19 @@ crates outside the facade surface (for example `serenade-cache`, `serenade-workf
 
 ### CLI
 
-The `serenade` executable comes from the **`serenade-cli`** package (the crates.io package
-named `serenade` is unrelated):
+Install the CLI from crates.io (`serenade-cli` publishes the `serenade` binary):
 
 ```bash
 cargo install serenade-cli --locked --bin serenade
+serenade --help
 serenade new demo
+serenade recipe list
+serenade tui --no-cargo                 # guided recipe picker (TTY)
+serenade recipe apply security --no-cargo
 ```
+
+Cargo remains the package manager (`cargo add` on recipe apply unless `--no-cargo`).
+Details: [`../docs-dev/RECIPES.md`](../docs-dev/RECIPES.md).
 
 Prebuilt archives with SHA-256 checksums and build provenance attestations are attached to
 each [GitHub release](https://github.com/Interchouette-ITC/Serenade/releases).
@@ -109,17 +115,17 @@ checked in CI. Raising it is a minor-version change and is noted in the
 
 ## What you get today
 
-| Piece              | Role                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| Kernel / lifecycle | Boot, environment, bundle order, shutdown                                                     |
-| DI + events        | Container, tagged services, sync dispatcher                                                   |
-| Config             | TOML-first packages (`config/packages/*.toml`); YAML still loadable                           |
-| Contracts          | Repository / `UnitOfWork` traits (no DB driver in core)                                       |
-| HTTP + routing     | Framework-agnostic request path + matcher                                                     |
-| HTTP adapters      | Actix (`from_actix` / `to_actix` / `dispatch` / **`listen(addr, AsyncHttpKernel)`**) and Axum |
-| Console            | `bin/console` analogue (`serenade:about`, `debug:container`, `--interactive`)                 |
-| Scaffolding CLI    | `serenade new` / `recipe` / **`serenade tui`** (ratatui recipe picker)                        |
-| Make aliases       | `make serenade`, `make tui`, `make console`, `make ci`, …                                     |
+| Piece              | Role                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| Kernel / lifecycle | Boot, environment, bundle order, shutdown                                                        |
+| DI + events        | Container, tagged services, sync dispatcher                                                      |
+| Config             | TOML-first packages (`config/packages/*.toml`); YAML still loadable                              |
+| Contracts          | Repository / `UnitOfWork` traits (no DB driver in core)                                          |
+| HTTP + routing     | Framework-agnostic request path + matcher                                                        |
+| HTTP adapters      | Actix (`from_actix` / `to_actix` / `dispatch` / **`listen(addr, AsyncHttpKernel)`**) and Axum    |
+| Console            | `bin/console` analogue (`serenade:about`, `debug:container`, `--interactive`)                    |
+| Scaffolding CLI    | `serenade new` / `recipe` / **`serenade tui`** (ratatui recipe picker)                           |
+| Repo Make targets  | Contributor shortcuts in this checkout (`make ci`, `make html`, …); not required to use Serenade |
 
 ```text
 App (domain + adapters)
@@ -132,6 +138,10 @@ Business rules run in the **domain / use case before** `Repository::save`. Techn
 
 ## Quick start (this repo)
 
+Applications use the installed `serenade` CLI above. You only need this checkout
+to contribute to Serenade or run the in-tree demos. Make targets here are thin
+wrappers around `cargo run` so contributors need not install the binary globally.
+
 ```bash
 git clone https://github.com/Interchouette-ITC/Serenade.git
 cd Serenade
@@ -139,19 +149,16 @@ make ci          # lint + test + doc (stable Rust)
 make help        # all targets
 ```
 
-### Scaffolding CLI
+Same scaffolding as `serenade …`, via Make:
 
 ```bash
 make serenade ARGS='--help'
 make serenade ARGS='new demo --path /tmp'
-make recipe-list
-make tui ARGS='--no-cargo'          # guided recipe picker (TTY)
-make serenade ARGS='recipe apply security --no-cargo'
+make serenade ARGS='recipe list'
+make tui ARGS='--no-cargo'
 ```
 
-Cargo remains the package manager (`cargo add` on apply unless `--no-cargo`). Details: [`../docs-dev/RECIPES.md`](../docs-dev/RECIPES.md).
-
-### Demo console
+Workspace sample console / boot (not the published CLI):
 
 ```bash
 make console ARGS='serenade:about'
