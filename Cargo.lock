@@ -4288,7 +4288,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_yaml",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sharded-offset-map",
  "sharded-vec-writer",
  "smallvec",
@@ -7383,7 +7383,7 @@ dependencies = [
  "serde_json",
  "serenade-minify",
  "serenade-view",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sigstore-trust-root",
  "sigstore-types",
  "sigstore-verify",
@@ -7798,7 +7798,7 @@ dependencies = [
  "serde_json",
  "serenade-http",
  "serenade-session",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
@@ -7884,7 +7884,7 @@ dependencies = [
  "serde_json",
  "serenade-form",
  "serenade-http",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -7999,9 +7999,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -10018,7 +10018,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared-buffer",
  "tar",
  "tempfile",
@@ -10048,7 +10048,7 @@ dependencies = [
  "num_enum",
  "rkyv",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "target-lexicon",
  "thiserror 2.0.21",
  "wasmparser 0.259.0",
@@ -10130,7 +10130,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "serde_yaml",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared-buffer",
  "tempfile",
  "terminal_size",
@@ -10536,7 +10536,7 @@ dependencies = [
  "once_cell",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "shared-buffer",
  "thiserror 2.0.21",
  "url",
