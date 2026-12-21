@@ -8,4 +8,8 @@
 # - 196: OXC inline-JavaScript minifier dependencies add 26 red packages
 # - 204: 203 third-party packages (including Actix, OXC and TLS dependencies)
 #   and serenade-config contain used unsafe code in the demo-html scan
-max_red_packages = 204
+# - 206: cargo update pulled tokio 1.55.0, which depends on parking_lot 0.13.0
+#   while other crates still use parking_lot 0.12.5. That adds red packages
+#   parking_lot 0.13.0, lock_api 0.5.0 and parking_lot_core 0.10.0.
+#   local-waker 0.1.5 left the scan after actix-utils 3.1.0; net +2.
+max_red_packages = 206
