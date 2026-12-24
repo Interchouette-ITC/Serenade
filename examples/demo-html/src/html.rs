@@ -40,7 +40,7 @@ fn render_document(
     host: &str,
 ) -> String {
     let open_flag = if composer_open { "1" } else { "0" };
-    let css = asset("myfeed.css?v=12").unwrap_or_else(|_| "/assets/myfeed.css?v=12".into());
+    let css = asset("myfeed.css?v=13").unwrap_or_else(|_| "/assets/myfeed.css?v=13".into());
     let js = asset("clitorine.js?v=10").unwrap_or_else(|_| "/assets/clitorine.js?v=10".into());
     let analytics_head = if analytics { HEAD_SCRIPT } else { "" };
     let analytics_banner = if analytics { banner_html(host) } else { "" };
@@ -931,6 +931,8 @@ mod tests {
             "Max-Age=0",
             "pageshow",
             "ic.consent.v1",
+            "mirrorStored",
+            "hostname.endsWith(\".\" + cookieRoot)",
             "Analytics cookies show us how Serenade is cuddled. Want a bite?",
         ] {
             assert!(html.contains(expected), "missing {expected}");
@@ -954,7 +956,7 @@ mod tests {
             "consent-banner--itc",
             "/Ferris-cookies.png",
             "Want a bite? Want a byte?",
-            "Ferris baked analytics cookies.",
+            "Ferris baked analytics cookies.</p>\n    <p class=\"consent-banner__error\" hidden>",
             "interchouette.net",
             "ic.consent.v1",
         ] {

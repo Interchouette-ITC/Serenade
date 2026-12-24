@@ -19,6 +19,7 @@ const ITC_BANNER: &str = r#"<div class="consent-banner consent-banner--itc" role
   <div class="consent-banner__copy">
     <p id="consent-banner-title" class="consent-banner__joke">Want a bite? Want a byte?</p>
     <p>Ferris baked analytics cookies.</p>
+    <p class="consent-banner__error" hidden>This browser did not save the analytics cookie. Decline to continue without analytics, or allow cookies and try Accept again.</p>
   </div>
   <div class="consent-banner__actions">
     <button type="button" class="consent-banner__decline">Decline</button>
@@ -90,11 +91,20 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         }
       }
       if (value) {
+        mirrorStored(value);
         return value;
       }
       if (!itcHost) {
         return "";
       }
+      var fallback = storedChoice();
+      if (fallback && writeConsent(fallback)) {
+        return fallback;
+      }
+      return "";
+    }
+
+    function storedChoice() {
       try {
         var stored = localStorage.getItem("ic.consent.v1");
         if (stored === "accepted") {
@@ -105,6 +115,18 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         }
       } catch (error) {}
       return "";
+    }
+
+    function mirrorStored(value) {
+      if (!itcHost) {
+        return;
+      }
+      try {
+        localStorage.setItem(
+          "ic.consent.v1",
+          value === "granted" ? "accepted" : "rejected",
+        );
+      } catch (error) {}
     }
 
     function writeConsent(value) {
@@ -126,7 +148,11 @@ pub const HEAD_SCRIPT: &str = r#"<script>
           }
         }
       }
-      return stored === value;
+      if (stored === value) {
+        mirrorStored(value);
+        return true;
+      }
+      return false;
     }
 
     var pageConsent = "";
@@ -217,7 +243,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
     }
 
     function isSiteHost(hostname) {
-      return hostname === "serenade.rs" || hostname.endsWith(".serenade.rs");
+      return hostname === cookieRoot || hostname.endsWith("." + cookieRoot);
     }
 
     function hostIs(hostname, domain) {
