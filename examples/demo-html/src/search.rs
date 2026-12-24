@@ -142,6 +142,7 @@ pub fn handle_search(state: &AppState, request: &Request) -> Response {
             category,
         })
         .collect();
+    let host = crate::analytics::request_host(request);
     html_response(
         200,
         search_page(
@@ -150,6 +151,7 @@ pub fn handle_search(state: &AppState, request: &Request) -> Response {
             &q,
             &hit_views,
             state.show_admin_link,
+            &host,
         ),
     )
 }

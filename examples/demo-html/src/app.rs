@@ -110,6 +110,16 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         format!("{admin_path}/posts/{{id}}/delete"),
         Method::Post,
     ))?;
+    register_asset_routes(&mut collection)?;
+    collection.add(Route::with_method(
+        "locale_set",
+        "/locale/{code}",
+        Method::Get,
+    ))?;
+    Ok(collection)
+}
+
+fn register_asset_routes(collection: &mut RouteCollection) -> Result<(), HttpError> {
     collection.add(Route::with_method(
         "asset_css",
         "/assets/myfeed.css",
@@ -136,11 +146,16 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         Method::Get,
     ))?;
     collection.add(Route::with_method(
-        "locale_set",
-        "/locale/{code}",
+        "asset_consent_cat",
+        "/serenade-consent-cat.png",
         Method::Get,
     ))?;
-    Ok(collection)
+    collection.add(Route::with_method(
+        "asset_ferris_cookies",
+        "/Ferris-cookies.png",
+        Method::Get,
+    ))?;
+    Ok(())
 }
 
 fn register_pending_post_routes(
@@ -226,6 +241,14 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
             include_bytes!("../assets/favicon.png"),
         )),
         "asset_favicon_ico" => Ok(favicon_response(state)),
+        "asset_consent_cat" => Ok(asset_response(
+            "image/png",
+            include_bytes!("../assets/serenade-consent-cat.png"),
+        )),
+        "asset_ferris_cookies" => Ok(asset_response(
+            "image/png",
+            include_bytes!("../assets/Ferris-cookies.png"),
+        )),
         "locale_set" => Ok(handle_locale_set(state, request)),
         _ => {
             let ui = ui_for(state, request);

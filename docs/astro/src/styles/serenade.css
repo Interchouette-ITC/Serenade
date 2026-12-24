@@ -174,11 +174,25 @@ body .hero .actions {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  border: 1px solid rgb(244 194 74 / 19%);
-  border-radius: 12px;
-  background: #19150f;
-  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
+  overflow: visible;
+  border: 1px solid rgb(244 194 74 / 28%);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #241c12 0%, #19150f 100%);
+  box-shadow:
+    0 18px 44px rgb(0 0 0 / 42%),
+    inset 0 1px 0 rgb(242 191 70 / 12%);
   color: #f7f3e8;
+}
+
+.consent-banner__cat {
+  position: absolute;
+  top: -133px;
+  left: 50%;
+  width: 96px;
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 16px rgb(0 0 0 / 45%));
+  transform: translateX(-50%);
 }
 
 html.itc-consent-needed .consent-banner {
@@ -188,6 +202,7 @@ html.itc-consent-needed .consent-banner {
 .consent-banner__copy {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: calc(50% - 4.5rem);
 }
 
 .consent-banner p {
@@ -212,8 +227,8 @@ html.itc-consent-needed .consent-banner {
   gap: 0.6rem;
 }
 
-.consent-banner__decline,
-.consent-banner__accept {
+.consent-banner button.consent-banner__decline,
+.consent-banner button.consent-banner__accept {
   min-height: 40px;
   padding: 0 0.9rem;
   border-radius: 7px;
@@ -221,30 +236,43 @@ html.itc-consent-needed .consent-banner {
   font-size: 0.82rem;
   font-weight: 650;
   cursor: pointer;
+  outline: none;
 }
 
-.consent-banner__decline {
+.consent-banner button.consent-banner__decline:focus-visible,
+.consent-banner button.consent-banner__accept:focus-visible {
+  outline: 2px solid #f2bf46;
+  outline-offset: 3px;
+}
+
+.consent-banner button.consent-banner__decline {
   border: 1px solid rgb(244 194 74 / 24%);
   background: rgb(255 255 255 / 3%);
   color: #f7f3e8;
 }
 
-.consent-banner__accept {
+.consent-banner button.consent-banner__accept {
   border: 1px solid transparent;
   background: #f2bf46;
   color: #100e0b;
 }
 
-.consent-banner__decline:hover,
-.consent-banner__decline:focus-visible {
+.consent-banner button.consent-banner__decline:hover,
+.consent-banner button.consent-banner__decline:focus-visible {
   border-color: #f2bf46;
-  outline: none;
 }
 
-.consent-banner__accept:hover,
-.consent-banner__accept:focus-visible {
+.consent-banner button.consent-banner__accept:hover,
+.consent-banner button.consent-banner__accept:focus-visible {
   background: #ffe39a;
-  outline: none;
+}
+
+@media (forced-colors: active) {
+  .consent-banner button.consent-banner__decline:focus-visible,
+  .consent-banner button.consent-banner__accept:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 3px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -253,6 +281,16 @@ html.itc-consent-needed .consent-banner {
     align-items: stretch;
     width: calc(100% - 24px);
     margin-bottom: 12px;
+    padding: 0.9rem 1rem;
+  }
+
+  .consent-banner__copy {
+    max-width: calc(50% - 3.2rem);
+  }
+
+  .consent-banner__cat {
+    top: -100px;
+    width: 72px;
   }
 
   .consent-banner__actions {
