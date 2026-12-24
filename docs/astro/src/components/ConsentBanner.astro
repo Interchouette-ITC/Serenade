@@ -4,9 +4,14 @@
   aria-labelledby="consent-banner-title"
   aria-live="polite"
 >
-  <p id="consent-banner-title">
-    This site uses analytics cookies to understand how Serenade is used.
-  </p>
+  <div class="consent-banner__copy">
+    <p id="consent-banner-title">
+      This site uses analytics cookies to understand how Serenade is used.
+    </p>
+    <p class="consent-banner__error" hidden>
+      This browser did not save the analytics cookie. Decline to continue without analytics, or allow cookies and try Accept again.
+    </p>
+  </div>
   <div class="consent-banner__actions">
     <button type="button" class="consent-banner__decline">Decline</button>
     <button type="button" class="consent-banner__accept">Accept</button>

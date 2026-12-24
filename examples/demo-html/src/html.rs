@@ -904,6 +904,9 @@ mod tests {
             "locale_switch",
             "consent-banner__accept",
             "consent-banner__decline",
+            "consent-banner__error",
+            "pageConsent",
+            "readConsent() === value",
             "how Serenade is used",
         ] {
             assert!(html.contains(expected), "missing {expected}");

@@ -2,7 +2,10 @@
 
 /// Consent banner shown until the visitor accepts or declines analytics cookies.
 pub const BANNER_HTML: &str = r#"<div class="consent-banner" role="dialog" aria-labelledby="consent-banner-title" aria-live="polite">
-  <p id="consent-banner-title">This site uses analytics cookies to understand how Serenade is used.</p>
+  <div class="consent-banner__copy">
+    <p id="consent-banner-title">This site uses analytics cookies to understand how Serenade is used.</p>
+    <p class="consent-banner__error" hidden>This browser did not save the analytics cookie. Decline to continue without analytics, or allow cookies and try Accept again.</p>
+  </div>
   <div class="consent-banner__actions">
     <button type="button" class="consent-banner__decline">Decline</button>
     <button type="button" class="consent-banner__accept">Accept</button>
@@ -44,13 +47,25 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       return readConsent() === value;
     }
 
+    var pageConsent = "";
+
+    function setConsentSaveError(show) {
+      var node = document.querySelector(".consent-banner__error");
+      if (!node) {
+        return;
+      }
+      node.hidden = !show;
+    }
+
     function applyConsent(value) {
       if (value === "granted") {
+        setConsentSaveError(false);
         gtag("consent", "update", { analytics_storage: "granted" });
         document.documentElement.classList.remove("itc-consent-needed");
         return;
       }
       if (value === "denied") {
+        setConsentSaveError(false);
         gtag("consent", "update", { analytics_storage: "denied" });
         document.documentElement.classList.remove("itc-consent-needed");
         return;
@@ -61,7 +76,12 @@ pub const HEAD_SCRIPT: &str = r#"<script>
     function syncConsent() {
       var value = readConsent();
       if (value === "granted" || value === "denied") {
+        pageConsent = value;
         applyConsent(value);
+        return;
+      }
+      if (pageConsent === "denied") {
+        applyConsent("denied");
       }
     }
 
@@ -145,7 +165,9 @@ pub const HEAD_SCRIPT: &str = r#"<script>
 
     var site_section = "myfeed";
     var consent = readConsent();
-    if (consent !== "granted" && consent !== "denied") {
+    if (consent === "granted" || consent === "denied") {
+      pageConsent = consent;
+    } else {
       document.documentElement.classList.add("itc-consent-needed");
     }
 
@@ -188,14 +210,19 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       }
       if (target.closest(".consent-banner__accept")) {
         if (writeConsent("granted")) {
+          pageConsent = "granted";
           applyConsent("granted");
+        } else {
+          pageConsent = "";
+          gtag("consent", "update", { analytics_storage: "denied" });
+          setConsentSaveError(true);
         }
         return;
       }
       if (target.closest(".consent-banner__decline")) {
-        if (writeConsent("denied")) {
-          applyConsent("denied");
-        }
+        writeConsent("denied");
+        pageConsent = "denied";
+        applyConsent("denied");
         return;
       }
       if (target.closest("[data-feed-load]") || target.closest(".feed-retry")) {

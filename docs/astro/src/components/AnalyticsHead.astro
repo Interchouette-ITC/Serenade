@@ -29,13 +29,25 @@
       return readConsent() === value;
     }
 
+    var pageConsent = "";
+
+    function setConsentSaveError(show) {
+      var node = document.querySelector(".consent-banner__error");
+      if (!node) {
+        return;
+      }
+      node.hidden = !show;
+    }
+
     function applyConsent(value) {
       if (value === "granted") {
+        setConsentSaveError(false);
         gtag("consent", "update", { analytics_storage: "granted" });
         document.documentElement.classList.remove("itc-consent-needed");
         return;
       }
       if (value === "denied") {
+        setConsentSaveError(false);
         gtag("consent", "update", { analytics_storage: "denied" });
         document.documentElement.classList.remove("itc-consent-needed");
         return;
@@ -46,7 +58,12 @@
     function syncConsent() {
       var value = readConsent();
       if (value === "granted" || value === "denied") {
+        pageConsent = value;
         applyConsent(value);
+        return;
+      }
+      if (pageConsent === "denied") {
+        applyConsent("denied");
       }
     }
 
@@ -139,7 +156,9 @@
     }
 
     var consent = readConsent();
-    if (consent !== "granted" && consent !== "denied") {
+    if (consent === "granted" || consent === "denied") {
+      pageConsent = consent;
+    } else {
       document.documentElement.classList.add("itc-consent-needed");
     }
 
@@ -179,14 +198,19 @@
       }
       if (target.closest(".consent-banner__accept")) {
         if (writeConsent("granted")) {
+          pageConsent = "granted";
           applyConsent("granted");
+        } else {
+          pageConsent = "";
+          gtag("consent", "update", { analytics_storage: "denied" });
+          setConsentSaveError(true);
         }
         return;
       }
       if (target.closest(".consent-banner__decline")) {
-        if (writeConsent("denied")) {
-          applyConsent("denied");
-        }
+        writeConsent("denied");
+        pageConsent = "denied";
+        applyConsent("denied");
         return;
       }
       if (target.closest("button[data-open-modal]")) {
