@@ -40,7 +40,7 @@ fn render_document(
 ) -> String {
     let open_flag = if composer_open { "1" } else { "0" };
     let css = asset("myfeed.css?v=11").unwrap_or_else(|_| "/assets/myfeed.css?v=11".into());
-    let js = asset("clitorine.js?v=9").unwrap_or_else(|_| "/assets/clitorine.js?v=9".into());
+    let js = asset("clitorine.js?v=10").unwrap_or_else(|_| "/assets/clitorine.js?v=10".into());
     let analytics_head = if analytics { HEAD_SCRIPT } else { "" };
     let analytics_banner = if analytics { BANNER_HTML } else { "" };
     format!(
@@ -900,8 +900,12 @@ mod tests {
             "page_view",
             "post_open",
             "feed_page",
+            "myfeed:feed-page",
             "feed_search",
             "locale_switch",
+            "url.origin === location.origin",
+            "page_location",
+            "page_referrer",
             "consent-banner__accept",
             "consent-banner__decline",
             "consent-banner__error",

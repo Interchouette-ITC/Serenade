@@ -247,6 +247,7 @@ function createFeedWindow() {
       feed.updateControls();
       feed.correctAnchor(saved);
       failedDirection = null;
+      document.dispatchEvent(new Event("myfeed:feed-page"));
     } catch (error) {
       if (error.name !== "AbortError") {
         console.error("MyFeed loading failed", error);

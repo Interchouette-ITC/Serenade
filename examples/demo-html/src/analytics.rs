@@ -70,6 +70,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         document.documentElement.classList.remove("itc-consent-needed");
         return;
       }
+      gtag("consent", "update", { analytics_storage: "denied" });
       document.documentElement.classList.add("itc-consent-needed");
     }
 
@@ -80,8 +81,16 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         applyConsent(value);
         return;
       }
-      if (pageConsent === "denied") {
-        applyConsent("denied");
+      pageConsent = "";
+      applyConsent("");
+    }
+
+    function analyticsLocation(href) {
+      try {
+        var parsed = new URL(href, location.href);
+        return parsed.origin + parsed.pathname;
+      } catch (error) {
+        return location.origin + location.pathname;
       }
     }
 
@@ -194,6 +203,12 @@ pub const HEAD_SCRIPT: &str = r#"<script>
     document.head.appendChild(loader);
 
     gtag("js", new Date());
+    gtag("set", "page_location", analyticsLocation(location.href));
+    gtag(
+      "set",
+      "page_referrer",
+      document.referrer ? analyticsLocation(document.referrer) : "",
+    );
     gtag("config", "G-LX5NNQER1V", {
       cookie_domain: "serenade.rs",
       send_page_view: false,
@@ -203,30 +218,25 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       sendEvent("post_open", { site_section: site_section });
     }
 
+    document.addEventListener("myfeed:feed-page", function () {
+      sendEvent("feed_page", { site_section: site_section });
+    });
+
     document.addEventListener("click", function (event) {
       var target = event.target;
       if (!target || !target.closest) {
         return;
       }
       if (target.closest(".consent-banner__accept")) {
-        if (writeConsent("granted")) {
-          pageConsent = "granted";
-          applyConsent("granted");
-        } else {
-          pageConsent = "";
-          gtag("consent", "update", { analytics_storage: "denied" });
-          setConsentSaveError(true);
-        }
+        writeConsent("granted");
+        pageConsent = "granted";
+        applyConsent("granted");
         return;
       }
       if (target.closest(".consent-banner__decline")) {
         writeConsent("denied");
         pageConsent = "denied";
         applyConsent("denied");
-        return;
-      }
-      if (target.closest("[data-feed-load]") || target.closest(".feed-retry")) {
-        sendEvent("feed_page", { site_section: site_section });
         return;
       }
       var anchor = target.closest("a");
@@ -244,7 +254,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         return;
       }
       var localeMatch = url.pathname.match(/^\/locale\/(en|fr)\/?$/);
-      if (localeMatch) {
+      if (localeMatch && url.origin === location.origin) {
         sendEvent("locale_switch", {
           site_section: site_section,
           locale: localeMatch[1],
