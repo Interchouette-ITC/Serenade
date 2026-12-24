@@ -1562,4 +1562,23 @@ mod tests {
         seed_if_empty(&store);
         assert_eq!(store.posts().len(), 2);
     }
+
+    #[test]
+    fn public_pages_include_analytics_and_admin_pages_omit_it() {
+        let state = state();
+        seed_if_empty(&state.store);
+        for path in ["/", "/search", "/posts/1"] {
+            let html = get(&state, path, "", false)
+                .unwrap_or_else(|_| panic!("{path}"))
+                .body_str()
+                .expect("public HTML")
+                .to_owned();
+            assert!(html.contains("G-LX5NNQER1V"), "{path}");
+            assert!(html.contains("consent-banner"), "{path}");
+        }
+        let admin = get(&state, "/admin", "", false).expect("admin login");
+        let html = admin.body_str().expect("admin HTML");
+        assert!(!html.contains("G-LX5NNQER1V"));
+        assert!(!html.contains("consent-banner"));
+    }
 }

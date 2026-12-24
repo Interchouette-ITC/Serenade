@@ -1,5 +1,7 @@
 ---
 import '../styles/serenade.css';
+import AnalyticsHead from '../components/AnalyticsHead.astro';
+import ConsentBanner from '../components/ConsentBanner.astro';
 ---
 
 <!doctype html>
@@ -9,6 +11,7 @@ import '../styles/serenade.css';
 		<meta name="viewport" content="width=device-width" />
 		<meta name="robots" content="noindex" />
 		<title>Page not found | Serenade</title>
+		<AnalyticsHead />
 		<style>
 			:root {
 				color-scheme: dark;
@@ -68,5 +71,6 @@ import '../styles/serenade.css';
 			<p>The page may have moved or the address may be mistyped.</p>
 			<a href="https://docs.serenade.rs">Return to documentation</a>
 		</main>
+		<ConsentBanner />
 	</body>
 </html>

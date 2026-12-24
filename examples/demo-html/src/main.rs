@@ -5,6 +5,7 @@
 
 mod admin;
 mod admin_crud;
+mod analytics;
 mod app;
 mod embed;
 mod emoji;
