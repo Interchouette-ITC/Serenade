@@ -158,3 +158,90 @@ body .hero .actions {
   font-family: Georgia, 'Times New Roman', serif;
   font-weight: 500;
 }
+
+.consent-banner {
+  display: none;
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  max-width: 1120px;
+  margin: 0 auto 16px;
+  padding: 1rem 1.15rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid rgb(244 194 74 / 19%);
+  border-radius: 12px;
+  background: #19150f;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
+  color: #f7f3e8;
+}
+
+html.itc-consent-needed .consent-banner {
+  display: flex;
+}
+
+.consent-banner p {
+  margin: 0;
+  color: #c4bdad;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.consent-banner__actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 0.6rem;
+}
+
+.consent-banner__decline,
+.consent-banner__accept {
+  min-height: 40px;
+  padding: 0 0.9rem;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.consent-banner__decline {
+  border: 1px solid rgb(244 194 74 / 24%);
+  background: rgb(255 255 255 / 3%);
+  color: #f7f3e8;
+}
+
+.consent-banner__accept {
+  border: 1px solid transparent;
+  background: #f2bf46;
+  color: #100e0b;
+}
+
+.consent-banner__decline:hover,
+.consent-banner__decline:focus-visible {
+  border-color: #f2bf46;
+  outline: none;
+}
+
+.consent-banner__accept:hover,
+.consent-banner__accept:focus-visible {
+  background: #ffe39a;
+  outline: none;
+}
+
+@media (max-width: 720px) {
+  .consent-banner {
+    flex-direction: column;
+    align-items: stretch;
+    width: calc(100% - 24px);
+    margin-bottom: 12px;
+  }
+
+  .consent-banner__actions {
+    justify-content: flex-end;
+  }
+}
