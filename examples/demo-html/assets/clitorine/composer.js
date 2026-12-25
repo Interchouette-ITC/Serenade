@@ -100,8 +100,15 @@ function onImagePick(input) {
   if (!file) {
     return;
   }
-  if (file.size > MAX_IMAGE_BYTES) {
-    window.alert("Image must be 1 MB or smaller for this demo.");
+  const holder = input.closest("[data-max-image-bytes]");
+  const configured = holder ? Number.parseInt(holder.getAttribute("data-max-image-bytes"), 10) : NaN;
+  const maxImageBytes = Number.isFinite(configured) && configured > 0 ? configured : MAX_IMAGE_BYTES;
+  if (file.size > maxImageBytes) {
+    const maxLabel =
+      maxImageBytes % (1024 * 1024) === 0
+        ? maxImageBytes / (1024 * 1024) + " MB"
+        : Math.max(1, Math.round(maxImageBytes / 1024)) + " KB";
+    window.alert("Image must be " + maxLabel + " or smaller for this demo.");
     input.value = "";
     return;
   }

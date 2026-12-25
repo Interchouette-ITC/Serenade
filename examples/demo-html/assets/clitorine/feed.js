@@ -90,12 +90,15 @@ function createFeedWindow() {
     newerLink.hidden = !feed.hasNewer;
     olderLink.hidden = !feed.hasOlder;
     end.hidden = feed.hasOlder;
+    const basePath = (document.body && document.body.dataset.basePath) || "";
     newerLink.href =
+      basePath +
       "/?after=" +
       (first ? first.id.slice(5) : "0") +
       "&ceiling=" +
       feed.ceiling;
     olderLink.href =
+      basePath +
       "/?before=" +
       (last ? last.id.slice(5) : "0") +
       "&ceiling=" +

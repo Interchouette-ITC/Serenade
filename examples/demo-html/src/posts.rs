@@ -30,7 +30,7 @@ pub fn handle_pending_post_image(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         return Err(HttpError::not_found("image missing"));
     }
     let id = route_post_id(request)?;
@@ -173,10 +173,10 @@ async fn parse_new_post(
             state.site.max_image_bytes,
             state.site.max_image_data,
         )?)
-    } else if let Some(existing) = existing_image {
-        sanitize_image_data(existing, state.site.max_image_data)
     } else {
-        None
+        // No replacement uploaded: keep the stored image even if the configured
+        // limit was lowered after it was saved. The limit still applies to uploads.
+        existing_image.map(str::to_owned)
     };
     let category = form.get("category").unwrap_or("").trim();
     let category = if state.store.has_category(category) {
@@ -239,7 +239,7 @@ pub async fn handle_post_create(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    let admin = is_admin(request, &state.admin_token);
+    let admin = is_admin(request, &state.admin_token, state.site.admin_cookie_name());
     if state.site.post_mode == PostMode::AdminOnly && !admin {
         return Err(HttpError::status(
             403,
@@ -296,7 +296,7 @@ pub fn route_post_id(request: &Request) -> Result<u64, HttpError> {
 }
 
 pub fn handle_post_edit_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -337,7 +337,7 @@ pub async fn handle_post_edit_post(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -403,7 +403,7 @@ pub async fn handle_post_edit_post(
 }
 
 pub fn handle_post_delete(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,

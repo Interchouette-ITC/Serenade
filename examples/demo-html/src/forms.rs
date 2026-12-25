@@ -112,7 +112,7 @@ pub fn build_post_bind_form(
     categories: &[String],
     max_image_bytes: usize,
 ) -> Form {
-    Form::builder(name)
+    let mut form = Form::builder(name)
         .field_config(
             "body",
             FieldConfig::Hidden(HiddenOptions::default()),
@@ -129,7 +129,15 @@ pub fn build_post_bind_form(
             FieldConfig::Choice(category_choice_options(categories)),
             vec![],
         )
-        .build()
+        .build();
+    // The multipart parser caps the whole body (default 8 MiB); allow the
+    // configured image plus room for the other fields and the envelope.
+    let overhead = 1024 * 1024;
+    let limit = (max_image_bytes as u64)
+        .saturating_add(overhead)
+        .max(serenade_form::DEFAULT_MAX_MULTIPART_BODY);
+    form.set_max_multipart_body(limit);
+    form
 }
 
 /// Text and target of one composer form (new post or edit).
@@ -228,7 +236,7 @@ fn build_composer_form(
 
 <div class="mb-3">
   <label class="form-label" for="image">Media (image) - optional</label>
-  <div class="composer-file">{image_widget}</div>
+  <div class="composer-file" data-max-image-bytes="{max_image_bytes}">{image_widget}</div>
   <div id="media-preview" class="mt-2">{existing_preview}</div>
   <label class="form-label mt-3" for="embed_url">…or paste an article or media link</label>
   <input type="url" class="form-control" id="embed_url" name="embed_url" value="{embed_value}" placeholder="https://… (article, YouTube, SoundCloud, image, .mp4)" />

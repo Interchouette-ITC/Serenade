@@ -16,6 +16,10 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub const DEFAULT_CSRF: &str = "myfeed-dev-csrf-secret-change-me!!";
 pub const DEFAULT_ADMIN: &str = "myfeed-dev-admin";
 pub const ADMIN_COOKIE: &str = "myfeed_admin";
+/// Admin cookie used under a non-empty base path. A distinct name keeps a legacy
+/// root-path `myfeed_admin` cookie (set with `Path=/` before base paths existed)
+/// from authenticating requests under the mount, where logout cannot clear it.
+pub const ADMIN_COOKIE_MOUNTED: &str = "myfeed_admin_mounted";
 pub const LOCALE_COOKIE: &str = "_locale";
 pub const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_IMAGE_DATA: usize = 1_398_200;
@@ -94,6 +98,16 @@ impl SiteConfig {
             &self.base_path
         }
     }
+
+    /// Admin session cookie name for this mount.
+    #[must_use]
+    pub const fn admin_cookie_name(&self) -> &'static str {
+        if self.base_path.is_empty() {
+            ADMIN_COOKIE
+        } else {
+            ADMIN_COOKIE_MOUNTED
+        }
+    }
 }
 
 pub fn normalize_base_path(raw: &str) -> Result<String, String> {
@@ -117,15 +131,15 @@ pub fn normalize_base_path(raw: &str) -> Result<String, String> {
     {
         return Err("MYFEED_BASE_PATH must contain only URL-safe path characters".into());
     }
+    if trimmed.split('/').any(|segment| segment == ".") {
+        return Err("MYFEED_BASE_PATH must not contain '.' segments".into());
+    }
     Ok(trimmed.to_owned())
 }
 
 #[must_use]
 pub fn prefixed_url(base_path: &str, path: &str) -> String {
     if base_path.is_empty() {
-        return path.to_owned();
-    }
-    if path == base_path || path.starts_with(&format!("{base_path}/")) {
         return path.to_owned();
     }
     if path == "/" {
@@ -206,14 +220,14 @@ fn cookie_value(request: &Request, name: &str) -> Option<String> {
     None
 }
 
-pub fn is_admin(request: &Request, expected: &str) -> bool {
+pub fn is_admin(request: &Request, expected: &str, cookie_name: &str) -> bool {
     if request.headers().get("Authorization").is_some_and(|value| {
         let key = value.strip_prefix("Bearer ").unwrap_or(value);
         key == expected
     }) {
         return true;
     }
-    cookie_value(request, ADMIN_COOKIE).is_some_and(|value| value == expected)
+    cookie_value(request, cookie_name).is_some_and(|value| value == expected)
 }
 
 pub fn ui_for<'a>(state: &'a AppState, request: &Request) -> Ui<'a> {

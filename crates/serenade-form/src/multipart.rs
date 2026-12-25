@@ -121,11 +121,25 @@ pub fn parse_form_body<S: BuildHasher>(
     body: &[u8],
     file_options: &HashMap<String, FileOptions, S>,
 ) -> Result<MultipartData, FormError> {
+    parse_form_body_with_limit(content_type, body, file_options, DEFAULT_MAX_MULTIPART_BODY)
+}
+
+/// Like `parse_form_body`, with an explicit multipart body size limit in bytes.
+///
+/// # Errors
+///
+/// Same as `parse_form_body`.
+pub fn parse_form_body_with_limit<S: BuildHasher>(
+    content_type: Option<&str>,
+    body: &[u8],
+    file_options: &HashMap<String, FileOptions, S>,
+    max_body: u64,
+) -> Result<MultipartData, FormError> {
     if is_multipart(content_type) {
         let boundary = content_type
             .and_then(multipart_boundary)
             .ok_or_else(|| FormError::Multipart(String::from("missing multipart boundary")))?;
-        parse_multipart(body, boundary, file_options, DEFAULT_MAX_MULTIPART_BODY)
+        parse_multipart(body, boundary, file_options, max_body)
     } else {
         let fields = parse_urlencoded_multi(body)?;
         Ok(MultipartData {

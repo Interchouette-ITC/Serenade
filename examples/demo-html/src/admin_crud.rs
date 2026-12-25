@@ -12,7 +12,7 @@ use serenade_http::{HttpError, Request, Response, RouteCollection};
 use serenade_security::HmacCsrfTokenManager;
 use serenade_view::{escape_attr, escape_html, path};
 
-use crate::html::{admin_document, admin_login_page, html_response, redirect};
+use crate::html::{admin_document_with_base, admin_login_page, html_response, redirect};
 use crate::i18n::Ui;
 use crate::store::FeedStore;
 
@@ -432,11 +432,12 @@ fn crud_page(ui: &Ui<'_>, routes: &RouteCollection, inner: &str) -> Response {
     );
     html_response(
         200,
-        admin_document(
+        admin_document_with_base(
             &ui.t("categories_title"),
             &body,
             false,
             ui.locale().language(),
+            feed.trim_end_matches('/'),
         ),
     )
 }

@@ -322,7 +322,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       send_page_view: false,
     });
     sendEvent("page_view", { site_section: site_section });
-    var basePath = (document.body && document.body.getAttribute("data-base-path")) || "";
+    var basePath = document.documentElement.getAttribute("data-base-path") || "";
     function stripBase(pathname) {
       if (basePath && pathname.indexOf(basePath + "/") === 0) {
         return pathname.slice(basePath.length);

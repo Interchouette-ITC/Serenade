@@ -16,10 +16,10 @@ use crate::html::{
 };
 use crate::posts::route_post_id;
 use crate::search::index_upsert;
-use crate::state::{ADMIN_COOKIE, AppState, is_admin, ui_for};
+use crate::state::{AppState, is_admin, ui_for};
 
 pub fn handle_admin_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             200,
@@ -54,8 +54,9 @@ pub fn handle_admin_login(state: &AppState, request: &Request) -> Result<Respons
                 ));
             }
             let cookie = format!(
-                "{ADMIN_COOKIE}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age=86400",
-                path = state.site.cookie_path()
+                "{cookie_name}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age=86400",
+                path = state.site.cookie_path(),
+                cookie_name = state.site.admin_cookie_name()
             );
             Ok(redirect_with_cookie(
                 &path(state.matcher.collection(), "admin", &[])?,
@@ -81,8 +82,9 @@ pub fn handle_admin_logout(state: &AppState, request: &Request) -> Response {
     let mut form = Form::builder("admin-logout").build();
     let _ = form.handle_request(request, &state.csrf);
     let cookie = format!(
-        "{ADMIN_COOKIE}=; Path={path}; HttpOnly; SameSite=Lax; Max-Age=0",
-        path = state.site.cookie_path()
+        "{cookie_name}=; Path={path}; HttpOnly; SameSite=Lax; Max-Age=0",
+        path = state.site.cookie_path(),
+        cookie_name = state.site.admin_cookie_name()
     );
     redirect_with_cookie(&state.site.url("/"), &cookie)
 }
@@ -191,7 +193,7 @@ pub fn handle_post_moderation(
     request: &Request,
     approve: bool,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         return Err(HttpError::status(401, "Sign in first."));
     }
     let id = route_post_id(request)?;
@@ -240,7 +242,7 @@ pub fn handle_admin_moderation(
     request: &Request,
     approve: bool,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,

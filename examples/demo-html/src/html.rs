@@ -49,6 +49,7 @@ pub fn document_for_site(
 }
 
 /// Admin HTML document without analytics or the consent banner.
+#[cfg(test)]
 #[must_use]
 pub fn admin_document(title: &str, body: &str, composer_open: bool, lang: &str) -> String {
     render_document(title, body, composer_open, lang, false, "", "")
@@ -89,7 +90,7 @@ fn render_document(
     let analytics_banner = if analytics { banner_html(host) } else { "" };
     format!(
         r#"<!DOCTYPE html>
-<html lang="{lang}">
+<html lang="{lang}" data-base-path="{base_path}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />

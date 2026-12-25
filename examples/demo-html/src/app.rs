@@ -42,6 +42,20 @@ use crate::state::{
 };
 use crate::store::{FeedStore, NewPost};
 
+/// Extra request-body space for non-file form fields and the multipart envelope.
+const FORM_BODY_OVERHEAD_BYTES: usize = 1024 * 1024;
+
+/// Request-body limit: the configured image plus form overhead, never below the
+/// default limit so ordinary image-free submissions always reach validation.
+const fn payload_limit_for(max_image_bytes: usize) -> usize {
+    let with_overhead = max_image_bytes.saturating_add(FORM_BODY_OVERHEAD_BYTES);
+    if with_overhead > 2 * MAX_IMAGE_BYTES {
+        with_overhead
+    } else {
+        2 * MAX_IMAGE_BYTES
+    }
+}
+
 #[cfg(test)]
 fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
     routes_with_base(admin_path, "")
@@ -302,7 +316,7 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
                     routes: state.matcher.collection(),
                     request,
                     ui: &ui,
-                    is_admin: is_admin(request, &state.admin_token),
+                    is_admin: is_admin(request, &state.admin_token, state.site.admin_cookie_name()),
                 },
                 build_login_form,
             )?
@@ -712,7 +726,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let payload_limit = site.max_image_bytes.saturating_mul(2);
+    // Keep room for ordinary form fields and the multipart envelope even when the
+    // image limit is tiny, and allow the configured image plus that overhead.
+    let payload_limit = payload_limit_for(site.max_image_bytes);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(serenade_http_actix::listen_with_payload_limit(
         bind,
@@ -1902,5 +1918,212 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn mounted_state(base_path: &str, admin_path: &str) -> AppState {
+        let mut s = state();
+        s.site.base_path = base_path.to_owned();
+        s.matcher =
+            UrlMatcher::new(routes_with_base(admin_path, base_path).expect("mounted routes"));
+        s
+    }
+
+    fn multipart_body(boundary: &str, token: &str, image: Option<&[u8]>) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (name, value) in [
+            ("_token", token),
+            ("body", "<p>edited</p>"),
+            ("category", "Work"),
+        ] {
+            body.extend(
+                format!(
+                    "--{boundary}C1LFContent-Disposition: form-data; name=Q{name}QC1LFC1LF{value}C1LF"
+                )
+                .replace("C1LF", "\r\n")
+                .replace('Q', "\"")
+                .as_bytes(),
+            );
+        }
+        if let Some(image) = image {
+            body.extend(
+                format!(
+                    "--{boundary}C1LFContent-Disposition: form-data; name=QimageQ; filename=Qimage.pngQC1LFContent-Type: image/pngC1LFC1LF"
+                )
+                .replace("C1LF", "\r\n")
+                .replace('Q', "\"")
+                .as_bytes(),
+            );
+            body.extend_from_slice(image);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend(
+            format!("--{boundary}--C1LF")
+                .replace("C1LF", "\r\n")
+                .as_bytes(),
+        );
+        body
+    }
+
+    #[test]
+    fn mounted_admin_session_ignores_legacy_root_cookie_and_logout_clears_it() {
+        use serenade_security::CsrfTokenManager;
+
+        let s = mounted_state("/wall", "/secret-wall");
+        let login_token = s.csrf.get_token("admin-login").unwrap();
+        let mut login_req = Request::new(Method::Post, "/wall/secret-wall/login")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(
+                format!("_token={}&token={DEFAULT_ADMIN}", login_token.value()).into_bytes(),
+            );
+        let login = handle(&s, &mut login_req).expect("admin login");
+        let cookie = login.headers().get("set-cookie").unwrap().to_owned();
+        assert!(
+            cookie.starts_with(&format!(
+                "myfeed_admin_mounted={DEFAULT_ADMIN}; Path=/wall;"
+            )),
+            "{cookie}"
+        );
+
+        let mut legacy = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("myfeed_admin={DEFAULT_ADMIN}"));
+        let legacy_page = handle(&s, &mut legacy).expect("legacy cookie request");
+        assert!(
+            legacy_page.body_str().unwrap().contains("Admin token"),
+            "legacy root cookie must not authenticate under a base path"
+        );
+
+        let mut current = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("myfeed_admin_mounted={DEFAULT_ADMIN}"));
+        let current_page = handle(&s, &mut current).expect("mounted cookie request");
+        assert!(!current_page.body_str().unwrap().contains("Admin token"));
+
+        let logout_token = s.csrf.get_token("admin-logout").unwrap();
+        let mut logout_req = Request::new(Method::Post, "/wall/secret-wall/logout")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_header("cookie", format!("myfeed_admin_mounted={DEFAULT_ADMIN}"))
+            .with_body(format!("_token={}", logout_token.value()).into_bytes());
+        let logout = handle(&s, &mut logout_req).expect("logout");
+        let cleared = logout.headers().get("set-cookie").unwrap();
+        assert!(
+            cleared.starts_with("myfeed_admin_mounted=; Path=/wall;")
+                && cleared.contains("Max-Age=0"),
+            "{cleared}"
+        );
+
+        let root = state();
+        assert_eq!(root.site.admin_cookie_name(), "myfeed_admin");
+    }
+
+    #[test]
+    fn base_path_is_exposed_on_the_html_element_for_head_scripts() {
+        let s = mounted_state("/wall", "/admin");
+        let feed = get(&s, "/wall/", "", false).expect("feed");
+        let html = feed.body_str().unwrap();
+        assert!(
+            html.contains("<html lang=\"en\" data-base-path=\"/wall\">"),
+            "{html}"
+        );
+        assert!(
+            crate::analytics::HEAD_SCRIPT
+                .contains("document.documentElement.getAttribute(\"data-base-path\")")
+        );
+    }
+
+    #[test]
+    fn category_admin_pages_keep_the_base_path_in_assets() {
+        let s = mounted_state("/wall", "/admin");
+        let mut request = Request::new(Method::Get, "/wall/admin/categories")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"));
+        let response = handle(&s, &mut request).expect("categories");
+        assert_eq!(response.status(), 200);
+        let html = response.body_str().unwrap();
+        assert!(html.contains("href=\"/wall/assets/myfeed.css"), "{html}");
+        assert!(html.contains("src=\"/wall/assets/myfeed.js"), "{html}");
+        assert!(!html.contains("href=\"/assets/myfeed.css"));
+    }
+
+    #[test]
+    fn composer_forms_carry_the_configured_image_limit() {
+        let mut s = state();
+        s.site.max_image_bytes = 4 * 1024 * 1024;
+        let feed = get(&s, "/", "", false).expect("feed");
+        assert!(
+            feed.body_str()
+                .unwrap()
+                .contains("data-max-image-bytes=\"4194304\"")
+        );
+    }
+
+    #[test]
+    fn payload_limit_keeps_room_for_forms_and_large_images() {
+        assert_eq!(payload_limit_for(1), 2 * MAX_IMAGE_BYTES);
+        assert_eq!(payload_limit_for(MAX_IMAGE_BYTES), 2 * MAX_IMAGE_BYTES);
+        assert_eq!(payload_limit_for(20 * 1024 * 1024), 21 * 1024 * 1024);
+    }
+
+    #[test]
+    fn uploads_above_the_default_multipart_limit_reach_the_image_check() {
+        use serenade_security::CsrfTokenManager;
+
+        let mut s = state();
+        seed_if_empty(&s.store);
+        s.site.max_image_bytes = 20 * 1024 * 1024;
+        s.site.max_image_data = max_image_data_for(s.site.max_image_bytes);
+        let token = s.csrf.get_token("edit-2").unwrap();
+        let boundary = "myfeed-large-boundary";
+        let image = vec![b'a'; 9 * 1024 * 1024];
+        let mut request = Request::new(Method::Post, "/admin/posts/2/edit")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"))
+            .with_header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .with_body(multipart_body(boundary, token.value(), Some(&image)));
+        let response = handle(&s, &mut request).expect("edit response");
+        assert_eq!(response.headers().get("location"), Some("/posts/2"));
+        assert!(s.store.image_data(2).unwrap().is_some());
+    }
+
+    #[test]
+    fn text_only_edit_keeps_an_image_larger_than_a_lowered_limit() {
+        use serenade_security::CsrfTokenManager;
+
+        let mut s = state();
+        seed_if_empty(&s.store);
+        let before = s.store.image_data(2).unwrap().expect("seed image");
+        s.site.max_image_bytes = 16;
+        s.site.max_image_data = max_image_data_for(16);
+        let token = s.csrf.get_token("edit-2").unwrap();
+        let boundary = "myfeed-keep-boundary";
+        let mut request = Request::new(Method::Post, "/admin/posts/2/edit")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"))
+            .with_header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .with_body(multipart_body(boundary, token.value(), None));
+        let response = handle(&s, &mut request).expect("edit response");
+        assert_eq!(response.headers().get("location"), Some("/posts/2"));
+        assert_eq!(
+            s.store.image_data(2).unwrap().as_deref(),
+            Some(before.as_str())
+        );
+        let post = s.store.get_post(2).unwrap();
+        assert!(post.body.contains("edited"), "{}", post.body);
+    }
+
+    #[test]
+    fn base_path_rejects_dot_segments_and_prefixes_matching_routes() {
+        assert!(normalize_base_path("/wall/.").is_err());
+        assert!(normalize_base_path("/./wall").is_err());
+        assert_eq!(normalize_base_path("/v1.2").unwrap(), "/v1.2");
+        assert_eq!(prefixed_url("/feed", "/feed/latest"), "/feed/feed/latest");
+        assert_eq!(prefixed_url("/feed", "/"), "/feed/");
+        assert_eq!(prefixed_url("/admin", "/admin"), "/admin/admin");
+        assert_eq!(prefixed_url("", "/feed/latest"), "/feed/latest");
+
+        let s = mounted_state("/feed", "/admin");
+        let latest = get(&s, "/feed/feed/latest", "", true).expect("mounted latest");
+        assert_eq!(latest.status(), 200);
     }
 }
