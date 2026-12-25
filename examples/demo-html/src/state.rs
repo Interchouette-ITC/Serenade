@@ -139,7 +139,7 @@ pub fn prefixed_url(base_path: &str, path: &str) -> String {
 }
 
 #[must_use]
-pub fn max_image_data_for(max_bytes: usize) -> usize {
+pub const fn max_image_data_for(max_bytes: usize) -> usize {
     (max_bytes.saturating_mul(4))
         .div_ceil(3)
         .saturating_add(1024)

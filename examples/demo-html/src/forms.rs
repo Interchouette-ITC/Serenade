@@ -41,11 +41,13 @@ pub fn build_post_form(
     build_composer_form(
         csrf,
         categories,
-        "post",
-        &action,
+        &ComposerFormSpec {
+            form_name: "post",
+            action: &action,
+            submit_label: "Post",
+            cancel_href: &cancel,
+        },
         None,
-        "Post",
-        &cancel,
         base_path,
         max_image_bytes,
     )
@@ -66,11 +68,13 @@ pub fn build_edit_form(
     build_composer_form(
         csrf,
         categories,
-        &name,
-        &action,
+        &ComposerFormSpec {
+            form_name: &name,
+            action: &action,
+            submit_label: "Save changes",
+            cancel_href: &cancel,
+        },
         Some(post),
-        "Save changes",
-        &cancel,
         base_path,
         max_image_bytes,
     )
@@ -128,19 +132,24 @@ pub fn build_post_bind_form(
         .build()
 }
 
+/// Text and target of one composer form (new post or edit).
+struct ComposerFormSpec<'a> {
+    form_name: &'a str,
+    action: &'a str,
+    submit_label: &'a str,
+    cancel_href: &'a str,
+}
+
 fn build_composer_form(
     csrf: &HmacCsrfTokenManager,
     categories: &[String],
-    form_name: &str,
-    action: &str,
+    spec: &ComposerFormSpec<'_>,
     post: Option<&Post>,
-    submit_label: &str,
-    cancel_href: &str,
     base_path: &str,
     max_image_bytes: usize,
 ) -> Result<String, HttpError> {
-    let mut form = Form::builder(form_name)
-        .action(action)
+    let mut form = Form::builder(spec.form_name)
+        .action(spec.action)
         .field_config(
             "body",
             FieldConfig::Hidden(HiddenOptions::default()),
@@ -193,15 +202,12 @@ fn build_composer_form(
         )
     });
     let initial_attr = post.map_or(String::new(), |p| {
-        format!(
-            r#" data-initial-html="{html}""#,
-            html = escape_attr(&p.body)
-        )
+        format!(r#" data-initial-html="{}""#, escape_attr(&p.body))
     });
     let cancel = if post.is_some() {
         format!(
             r#"<a href="{href}" class="btn btn-outline-secondary">Cancel</a>"#,
-            href = escape_attr(cancel_href)
+            href = escape_attr(spec.cancel_href)
         )
     } else {
         r#"<button type="button" id="composer-cancel" class="btn btn-outline-secondary">Cancel</button>"#
@@ -240,7 +246,9 @@ fn build_composer_form(
 </div>
 </form>"#,
         embed_value = escape_html(embed_value),
-        submit_label = escape_html(submit_label),
+        submit_label = escape_html(spec.submit_label),
+        form_name = spec.form_name,
+        action = spec.action,
     ))
 }
 

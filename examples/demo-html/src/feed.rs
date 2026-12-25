@@ -8,8 +8,8 @@ use crate::forms::{
     build_admin_post_actions, build_comment_form, build_like_form, build_post_form, not_blank,
 };
 use crate::html::{
-    FeedView, comment_window, feed_page, feed_window, html_response, post_card, redirect,
-    single_post_page,
+    FeedView, PostCardForms, comment_window, feed_page, feed_window, html_response, post_card,
+    redirect, single_post_page,
 };
 use crate::i18n::Ui;
 use crate::posts::route_post_id;
@@ -116,9 +116,11 @@ fn render_card(
         ui,
         post,
         &comments,
-        &comment_form,
-        &like_form,
-        &admin_form,
+        &PostCardForms {
+            comment_form: &comment_form,
+            like_form: &like_form,
+            admin_actions: &admin_form,
+        },
         preview.as_ref(),
         &state.site.base_path,
     ))

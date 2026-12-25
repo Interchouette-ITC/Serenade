@@ -21,6 +21,7 @@ const QUILL_CSS: &str = "https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.sno
 const QUILL_JS: &str = "https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js";
 
 /// Full HTML document with Bootstrap, Quill, and Clitorine.
+#[cfg(test)]
 #[must_use]
 pub fn document(title: &str, body: &str, composer_open: bool, lang: &str, host: &str) -> String {
     render_document(title, body, composer_open, lang, true, host, "")
@@ -125,6 +126,7 @@ fn locale_switcher(ui: &Ui<'_>, routes: &RouteCollection) -> String {
             ("fr", "lang_fr"),
             ("nl", "lang_nl"),
             ("ru", "lang_ru"),
+            ("uk", "lang_uk"),
         ] {
             let class = if active == code {
                 "btn btn-sm btn-primary"
@@ -216,16 +218,9 @@ fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
     }))
 }
 
-/// Public feed page.
-#[must_use]
-pub fn feed_page(view: &FeedView<'_>) -> String {
+fn composer_section(view: &FeedView<'_>) -> String {
     let ui = view.ui;
-    let site = view.site;
-    let flash_html = flash_banner(view.flash);
-    let feed_href = path(view.routes, "feed", &[]).unwrap_or_else(|_| site.url("/"));
-    let search_href = path(view.routes, "search", &[]).unwrap_or_else(|_| site.url("/search"));
-    let admin_href = path(view.routes, "admin", &[]).unwrap_or_else(|_| site.url("/admin"));
-    let composer_section = if view.post_form_html.is_empty() {
+    if view.post_form_html.is_empty() {
         String::new()
     } else {
         format!(
@@ -246,7 +241,19 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
             composer_placeholder = escape_attr(&ui.t("composer_placeholder")),
             post_form_html = view.post_form_html,
         )
-    };
+    }
+}
+
+/// Public feed page.
+#[must_use]
+pub fn feed_page(view: &FeedView<'_>) -> String {
+    let ui = view.ui;
+    let site = view.site;
+    let flash_html = flash_banner(view.flash);
+    let feed_href = path(view.routes, "feed", &[]).unwrap_or_else(|_| site.url("/"));
+    let search_href = path(view.routes, "search", &[]).unwrap_or_else(|_| site.url("/search"));
+    let admin_href = path(view.routes, "admin", &[]).unwrap_or_else(|_| site.url("/admin"));
+    let composer_section = composer_section(view);
     let body = format!(
         r#"
 <div class="myfeed-shell">
@@ -580,16 +587,26 @@ fn image_modal(ui: &Ui<'_>) -> String {
     )
 }
 
+/// Rendered forms and moderation actions shown inside a post card.
+pub struct PostCardForms<'a> {
+    pub comment_form: &'a str,
+    pub like_form: &'a str,
+    pub admin_actions: &'a str,
+}
+
 pub fn post_card(
     ui: &Ui<'_>,
     post: &Post,
     comments: &CommentBatch,
-    comment_form: &str,
-    like_form: &str,
-    admin_actions: &str,
+    forms: &PostCardForms<'_>,
     preview: Option<&LinkPreview>,
     base_path: &str,
 ) -> String {
+    let PostCardForms {
+        comment_form,
+        like_form,
+        admin_actions,
+    } = *forms;
     let embed = post
         .embed_url
         .as_deref()

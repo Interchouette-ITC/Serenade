@@ -42,6 +42,7 @@ use crate::state::{
 };
 use crate::store::{FeedStore, NewPost};
 
+#[cfg(test)]
 fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
     routes_with_base(admin_path, "")
 }
@@ -226,11 +227,10 @@ fn admin_path(value: &str) -> Result<String, String> {
 
 async fn handle(state: &AppState, request: &mut Request) -> Result<Response, HttpError> {
     if !state.site.base_path.is_empty() && request.path() == state.site.base_path {
-        let target = if let Some(q) = request.query().filter(|q| !q.is_empty()) {
-            format!("{}/?{q}", state.site.base_path)
-        } else {
-            format!("{}/", state.site.base_path)
-        };
+        let target = request.query().filter(|q| !q.is_empty()).map_or_else(
+            || format!("{}/", state.site.base_path),
+            |q| format!("{}/?{q}", state.site.base_path),
+        );
         return Ok(crate::html::redirect(&target));
     }
     let profiler_path = state.site.url("/_profiler");
@@ -533,37 +533,20 @@ fn load_translator() -> Result<Translator, Box<dyn std::error::Error>> {
     Ok(translator)
 }
 
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let bind = std::env::var("MYFEED_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());
-    let csrf_secret =
-        std::env::var("MYFEED_CSRF_SECRET").unwrap_or_else(|_| DEFAULT_CSRF.to_owned());
-    let admin_token =
-        std::env::var("MYFEED_ADMIN_TOKEN").unwrap_or_else(|_| DEFAULT_ADMIN.to_owned());
-    let admin_path = match std::env::var("MYFEED_ADMIN_PATH") {
-        Ok(value) => admin_path(&value)?,
-        Err(std::env::VarError::NotPresent) => "/admin".to_owned(),
-        Err(error) => return Err(format!("invalid MYFEED_ADMIN_PATH: {error}").into()),
-    };
-    let theme_css = std::env::var_os("MYFEED_THEME_CSS").map(PathBuf::from);
-    let configured_preload_image = match std::env::var("MYFEED_THEME_PRELOAD_IMAGE") {
-        Ok(name) => Some(name),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(error) => return Err(format!("invalid MYFEED_THEME_PRELOAD_IMAGE: {error}").into()),
-    };
-    let theme_preload_image = theme_preload_image(theme_css.as_deref(), configured_preload_image)?;
-    let footer_html = std::env::var_os("MYFEED_FOOTER_FILE")
-        .map(PathBuf::from)
-        .map(|path| {
-            std::fs::read_to_string(&path).map_err(|error| {
-                format!(
-                    "MYFEED_FOOTER_FILE={} could not be read: {error}",
-                    path.display()
-                )
-            })
-        })
-        .transpose()?;
-    let favicon_file = validate_theme_files(theme_css.as_deref())?;
+/// Locale negotiation for `MyFeed`: English default, plus French, Dutch, Russian and Ukrainian.
+fn locale_negotiator() -> LocaleNegotiator {
+    LocaleNegotiator::new(Locale::new("en").expect("en"))
+        .with_allowed(vec![
+            Locale::new("en").expect("en"),
+            Locale::new("fr").expect("fr"),
+            Locale::new("nl").expect("nl"),
+            Locale::new("ru").expect("ru"),
+            Locale::new("uk").expect("uk"),
+        ])
+        .with_cookie_name(LOCALE_COOKIE)
+}
 
+fn site_config_from_env() -> Result<SiteConfig, Box<dyn std::error::Error>> {
     let base_path = match std::env::var("MYFEED_BASE_PATH") {
         Ok(value) => normalize_base_path(&value)?,
         Err(std::env::VarError::NotPresent) => String::new(),
@@ -631,6 +614,41 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         analytics_enabled,
         seed_sample,
     };
+    Ok(site)
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let bind = std::env::var("MYFEED_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());
+    let csrf_secret =
+        std::env::var("MYFEED_CSRF_SECRET").unwrap_or_else(|_| DEFAULT_CSRF.to_owned());
+    let admin_token =
+        std::env::var("MYFEED_ADMIN_TOKEN").unwrap_or_else(|_| DEFAULT_ADMIN.to_owned());
+    let admin_path = match std::env::var("MYFEED_ADMIN_PATH") {
+        Ok(value) => admin_path(&value)?,
+        Err(std::env::VarError::NotPresent) => "/admin".to_owned(),
+        Err(error) => return Err(format!("invalid MYFEED_ADMIN_PATH: {error}").into()),
+    };
+    let theme_css = std::env::var_os("MYFEED_THEME_CSS").map(PathBuf::from);
+    let configured_preload_image = match std::env::var("MYFEED_THEME_PRELOAD_IMAGE") {
+        Ok(name) => Some(name),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(format!("invalid MYFEED_THEME_PRELOAD_IMAGE: {error}").into()),
+    };
+    let theme_preload_image = theme_preload_image(theme_css.as_deref(), configured_preload_image)?;
+    let footer_html = std::env::var_os("MYFEED_FOOTER_FILE")
+        .map(PathBuf::from)
+        .map(|path| {
+            std::fs::read_to_string(&path).map_err(|error| {
+                format!(
+                    "MYFEED_FOOTER_FILE={} could not be read: {error}",
+                    path.display()
+                )
+            })
+        })
+        .transpose()?;
+    let favicon_file = validate_theme_files(theme_css.as_deref())?;
+
+    let site = site_config_from_env()?;
 
     let db_path = std::env::var("MYFEED_DB").unwrap_or_else(|_| ".myfeed.sqlite".to_owned());
     let store = FeedStore::open(db_path);
@@ -640,14 +658,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let index = MemorySearchAdapter::new();
     rebuild_search_index(&store, &index)?;
     let translator = load_translator()?;
-    let negotiator = LocaleNegotiator::new(Locale::new("en").expect("en"))
-        .with_allowed(vec![
-            Locale::new("en").expect("en"),
-            Locale::new("fr").expect("fr"),
-            Locale::new("nl").expect("nl"),
-            Locale::new("ru").expect("ru"),
-        ])
-        .with_cookie_name(LOCALE_COOKIE);
+    let negotiator = locale_negotiator();
 
     let profiler_enabled = std::env::var("MYFEED_PROFILER").map_or(true, |value| {
         value != "0" && !value.eq_ignore_ascii_case("false")
@@ -1005,6 +1016,7 @@ mod tests {
                     Locale::new("fr").expect("fr"),
                     Locale::new("nl").expect("nl"),
                     Locale::new("ru").expect("ru"),
+                    Locale::new("uk").expect("uk"),
                 ])
                 .with_cookie_name(LOCALE_COOKIE),
             profiler: Arc::new(ProfileStore::new(50)),
@@ -1769,18 +1781,18 @@ mod tests {
     }
 
     #[test]
-    fn base_path_whitelabel_admin_only_and_four_locales_render() {
+    fn base_path_whitelabel_admin_only_and_five_locales_render() {
         use serenade_security::CsrfTokenManager;
 
         let mut s = state();
         s.site = SiteConfig {
             base_path: "/wall".into(),
-            brand: "Pavel Ilava — Wall".into(),
+            brand: "Studio Notes - Wall".into(),
             tagline: Some("Studio notes".into()),
-            home_url: Some("https://pavelilava.devs.surf/".into()),
+            home_url: Some("https://studio.example/".into()),
             nav_links: vec![crate::state::NavLink {
                 label: "Works".into(),
-                url: "https://pavelilava.devs.surf/en/works".into(),
+                url: "https://studio.example/en/works".into(),
             }],
             post_mode: PostMode::AdminOnly,
             max_image_bytes: 8 * 1024 * 1024,
@@ -1801,14 +1813,15 @@ mod tests {
 
         let feed = get(&s, "/wall/", "", false).expect("wall feed");
         let html = feed.body_str().unwrap();
-        assert!(html.contains("Pavel Ilava — Wall"));
+        assert!(html.contains("Studio Notes - Wall"));
         assert!(html.contains("Studio notes"));
-        assert!(html.contains("https://pavelilava.devs.surf/en/works"));
+        assert!(html.contains("https://studio.example/en/works"));
         assert!(html.contains("data-base-path=\"/wall\""));
         assert!(html.contains("/wall/assets/myfeed.css"));
         assert!(html.contains("/wall/assets/myfeed.js"));
         assert!(html.contains("/wall/locale/nl"));
         assert!(html.contains("/wall/locale/ru"));
+        assert!(html.contains("/wall/locale/uk"));
         assert!(html.contains(&format!("/wall/posts/{}/image", post.id)));
         assert!(
             !html.contains("composer-trigger"),
@@ -1832,14 +1845,14 @@ mod tests {
             .with_body(
                 format!("_token={}&token={DEFAULT_ADMIN}", login_token.value()).into_bytes(),
             );
-        let login_res = handle(&s, &mut login_req).expect("admin login");
-        assert_eq!(login_res.status(), 303);
+        let login_response = handle(&s, &mut login_req).expect("admin login");
+        assert_eq!(login_response.status(), 303);
         assert_eq!(
-            login_res.headers().get("location"),
+            login_response.headers().get("location"),
             Some("/wall/secret-wall")
         );
         assert!(
-            login_res
+            login_response
                 .headers()
                 .get("set-cookie")
                 .unwrap()
@@ -1862,6 +1875,16 @@ mod tests {
                 .get("set-cookie")
                 .unwrap()
                 .contains("_locale=ru; Path=/wall;")
+        );
+
+        let uk = get(&s, "/wall/locale/uk", "", false).expect("uk locale");
+        assert_eq!(uk.status(), 303);
+        assert_eq!(uk.headers().get("location"), Some("/wall/"));
+        assert!(
+            uk.headers()
+                .get("set-cookie")
+                .unwrap()
+                .contains("_locale=uk; Path=/wall;")
         );
     }
 

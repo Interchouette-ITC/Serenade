@@ -373,7 +373,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       } catch (error) {
         return;
       }
-      var localeMatch = stripBase(url.pathname).match(/^\/locale\/(en|fr|nl|ru)\/?$/);
+      var localeMatch = stripBase(url.pathname).match(/^\/locale\/(en|fr|nl|ru|uk)\/?$/);
       if (localeMatch && url.origin === location.origin) {
         sendEvent("locale_switch", {
           site_section: site_section,
