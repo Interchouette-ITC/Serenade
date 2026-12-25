@@ -10,8 +10,9 @@ make deny    # cargo deny check (deny.toml)
 ```
 
 Add a documented ignore only when an advisory is accepted with a written reason.
+Keep vulnerability and unmaintained IDs aligned between `.cargo/audit.toml` and `deny.toml`.
 
-Current documented ignore: `RUSTSEC-2026-0258` (h2 0.3 via actix-http 3.x; patched releases are on h2 0.4.x only).
+Accepted advisories are listed in those two files. Typical cases are transitive pins with no compatible upstream release (actix-http / h2 0.3, actix-web / cookie 0.16, wasmer / shared-buffer / memmap2 0.6) and unmaintained crates still required by wasmer, cron, serde_yaml, or scraper. `RUSTSEC-2026-0186` (memmap2 unsound) is ignored in `.cargo/audit.toml` only.
 
 ## GitHub Dependabot
 
