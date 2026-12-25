@@ -31,7 +31,8 @@ export function bindFeedUpdates(feed) {
     lastPoll = Date.now();
     pollRequest = new AbortController();
     try {
-      const response = await fetch("/feed/latest", {
+      const basePath = (document.body && document.body.dataset.basePath) || "";
+      const response = await fetch(basePath + "/feed/latest", {
         signal: pollRequest.signal,
         credentials: "same-origin",
       });

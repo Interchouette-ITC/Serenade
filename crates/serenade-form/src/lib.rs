@@ -30,7 +30,8 @@ pub use kind::{
     TextOptions, TextareaOptions,
 };
 pub use multipart::{
-    MultipartData, is_multipart, multipart_boundary, parse_form_body, parse_multipart,
+    MultipartData, is_multipart, multipart_boundary, parse_form_body, parse_form_body_with_limit,
+    parse_multipart,
 };
 pub use parse::{parse_urlencoded, parse_urlencoded_multi};
 pub use render::RenderedForm;

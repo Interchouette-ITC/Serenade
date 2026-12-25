@@ -11,7 +11,7 @@ use crate::html::{admin_login_page, edit_post_page, html_response, redirect};
 use crate::preview;
 use crate::sanitize::{plain_len, sanitize_post_html};
 use crate::search::{index_delete, index_upsert};
-use crate::state::{AppState, MAX_BODY_CHARS, MAX_IMAGE_BYTES, MAX_IMAGE_DATA, is_admin, ui_for};
+use crate::state::{AppState, MAX_BODY_CHARS, PostMode, is_admin, ui_for};
 use crate::store::NewPost;
 use std::hash::{Hash, Hasher};
 
@@ -25,13 +25,15 @@ pub fn handle_pending_post_image(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         return Err(HttpError::not_found("image missing"));
     }
     let id = route_post_id(request)?;
     image_response(request, state.store.pending_image_data(id))
 }
 
+/// Serves a stored image. The configured size limit applies only to new uploads,
+/// so images stored before a limit reduction stay viewable.
 fn image_response(
     request: &Request,
     data: rusqlite::Result<Option<String>>,
@@ -42,7 +44,7 @@ fn image_response(
             HttpError::failed("Could not load image.")
         })?
         .ok_or_else(|| HttpError::not_found("image missing"))?;
-    let (mime, bytes) = decode_image(&data)?;
+    let (mime, bytes) = decode_image(&data, usize::MAX, usize::MAX)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hash);
     mime.hash(&mut hash);
@@ -64,12 +66,16 @@ fn image_response(
         .with_header("x-content-type-options", "nosniff"))
 }
 
-fn decode_image(data: &str) -> Result<(&str, Vec<u8>), HttpError> {
+fn decode_image(
+    data: &str,
+    max_bytes: usize,
+    max_data: usize,
+) -> Result<(&str, Vec<u8>), HttpError> {
     let fail = || {
         tracing::error!("Invalid stored MyFeed image");
         HttpError::failed("Invalid stored image.")
     };
-    if data.len() > MAX_IMAGE_DATA {
+    if data.len() > max_data {
         return Err(fail());
     }
     let (prefix, encoded) = data.split_once(";base64,").ok_or_else(fail)?;
@@ -81,18 +87,18 @@ fn decode_image(data: &str) -> Result<(&str, Vec<u8>), HttpError> {
         return Err(fail());
     }
     let bytes = BASE64.decode(encoded).map_err(|_| fail())?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+    if bytes.is_empty() || bytes.len() > max_bytes {
         return Err(fail());
     }
     Ok((mime, bytes))
 }
 
-fn sanitize_image_data(raw: &str) -> Option<String> {
+fn sanitize_image_data(raw: &str, max_data: usize) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
-    if raw.len() > MAX_IMAGE_DATA {
+    if raw.len() > max_data {
         return None;
     }
     if !(raw.starts_with("data:image/png;base64,")
@@ -112,11 +118,15 @@ fn sanitize_image_data(raw: &str) -> Option<String> {
     Some(raw.to_owned())
 }
 
-fn uploaded_image_to_data_url(file: &UploadedFile) -> Result<String, &'static str> {
+fn uploaded_image_to_data_url(
+    file: &UploadedFile,
+    max_bytes: usize,
+    max_data: usize,
+) -> Result<String, &'static str> {
     let bytes = file
         .as_bytes()
         .ok_or("Image upload rejected (type or size).")?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+    if bytes.is_empty() || bytes.len() > max_bytes {
         return Err("Image upload rejected (type or size).");
     }
     let mime = file.content_type().unwrap_or("");
@@ -126,7 +136,7 @@ fn uploaded_image_to_data_url(file: &UploadedFile) -> Result<String, &'static st
     };
     let encoded = BASE64.encode(bytes);
     let data = format!("data:{mime};base64,{encoded}");
-    sanitize_image_data(&data).ok_or("Image upload rejected (type or size).")
+    sanitize_image_data(&data, max_data).ok_or("Image upload rejected (type or size).")
 }
 
 async fn parse_new_post(
@@ -148,11 +158,15 @@ async fn parse_new_post(
         return Err("Post text or a link is required (max 2000 characters).");
     }
     let image_data = if let Some(file) = form.file("image") {
-        Some(uploaded_image_to_data_url(file)?)
-    } else if let Some(existing) = existing_image {
-        sanitize_image_data(existing)
+        Some(uploaded_image_to_data_url(
+            file,
+            state.site.max_image_bytes,
+            state.site.max_image_data,
+        )?)
     } else {
-        None
+        // No replacement uploaded: keep the stored image even if the configured
+        // limit was lowered after it was saved. The limit still applies to uploads.
+        existing_image.map(str::to_owned)
     };
     let category = form.get("category").unwrap_or("").trim();
     let category = if state.store.has_category(category) {
@@ -215,20 +229,27 @@ pub async fn handle_post_create(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
+    let admin = is_admin(request, &state.admin_token, &state.site.admin_cookie_name());
+    if state.site.post_mode == PostMode::AdminOnly && !admin {
+        return Err(HttpError::status(
+            403,
+            "Posting is restricted to the site owner.",
+        ));
+    }
     let categories = state.store.categories();
-    let mut form = build_post_bind_form("post", &categories);
+    let mut form = build_post_bind_form("post", &categories, state.site.max_image_bytes);
     match form.handle_request(request, &state.csrf) {
         Ok(FormStatus::Bound) if form.is_valid() => {
             match parse_new_post(state, &form, None).await {
                 Ok(new) => {
                     cache_article_preview(state, &new).await?;
-                    if is_admin(request, &state.admin_token) {
+                    if admin || state.site.post_mode == PostMode::Open {
                         let post = state.store.add_post(new);
                         index_upsert(state, &post).map_err(|error| {
                             tracing::error!(%error, id = post.id, "index published post");
                             HttpError::failed("Could not index published post.")
                         })?;
-                        Ok(redirect("/"))
+                        Ok(redirect(&state.site.url("/")))
                     } else {
                         state.store.add_pending_post(&new).map_err(|error| {
                             tracing::error!(%error, "save pending post");
@@ -244,7 +265,7 @@ pub async fn handle_post_create(
         Ok(FormStatus::Bound) => {
             feed_with_flash(state, request, Some("Post body is required."), true, true)
         }
-        Ok(FormStatus::NotSubmitted) => Ok(redirect("/")),
+        Ok(FormStatus::NotSubmitted) => Ok(redirect(&state.site.url("/"))),
         Err(_) => feed_with_flash(
             state,
             request,
@@ -265,7 +286,7 @@ pub fn route_post_id(request: &Request) -> Result<u64, HttpError> {
 }
 
 pub fn handle_post_edit_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -282,7 +303,14 @@ pub fn handle_post_edit_get(state: &AppState, request: &Request) -> Result<Respo
         return Err(HttpError::not_found("post missing"));
     };
     let categories = state.store.categories();
-    let form = build_edit_form(&state.csrf, state.matcher.collection(), &categories, &post)?;
+    let form = build_edit_form(
+        &state.csrf,
+        state.matcher.collection(),
+        &categories,
+        &post,
+        &state.site.base_path,
+        state.site.max_image_bytes,
+    )?;
     Ok(html_response(
         200,
         edit_post_page(
@@ -299,7 +327,7 @@ pub async fn handle_post_edit_post(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -317,7 +345,7 @@ pub async fn handle_post_edit_post(
     };
     let form_name = format!("edit-{id}");
     let categories = state.store.categories();
-    let mut form = build_post_bind_form(form_name, &categories);
+    let mut form = build_post_bind_form(form_name, &categories, state.site.max_image_bytes);
     let existing_image = post.image_data.clone();
     match form.handle_request(request, &state.csrf) {
         Ok(FormStatus::Bound) if form.is_valid() => {
@@ -331,7 +359,7 @@ pub async fn handle_post_edit_post(
                             HttpError::failed("Could not index edited post.")
                         })?;
                     }
-                    Ok(redirect(&format!("/posts/{id}")))
+                    Ok(redirect(&state.site.url(&format!("/posts/{id}"))))
                 }
                 Err(msg) => {
                     let categories = state.store.categories();
@@ -340,6 +368,8 @@ pub async fn handle_post_edit_post(
                         state.matcher.collection(),
                         &categories,
                         &post,
+                        &state.site.base_path,
+                        state.site.max_image_bytes,
                     )?;
                     Ok(html_response(
                         400,
@@ -363,7 +393,7 @@ pub async fn handle_post_edit_post(
 }
 
 pub fn handle_post_delete(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -378,9 +408,9 @@ pub fn handle_post_delete(state: &AppState, request: &Request) -> Result<Respons
     let id = route_post_id(request)?;
     let mut form = Form::builder(format!("delete-{id}")).build();
     if form.handle_request(request, &state.csrf).is_err() {
-        return Ok(redirect("/"));
+        return Ok(redirect(&state.site.url("/")));
     }
     let _ = state.store.delete_post(id);
     index_delete(state, id);
-    Ok(redirect("/"))
+    Ok(redirect(&state.site.url("/")))
 }

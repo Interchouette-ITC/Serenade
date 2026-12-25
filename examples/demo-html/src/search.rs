@@ -128,7 +128,7 @@ pub fn handle_search(state: &AppState, request: &Request) -> Response {
                 }
             };
             owned.push((
-                format!("/posts/{id}"),
+                state.site.url(&format!("/posts/{id}")),
                 snippet_for(&post),
                 post.category.clone(),
             ));
@@ -152,6 +152,7 @@ pub fn handle_search(state: &AppState, request: &Request) -> Response {
             &hit_views,
             state.show_admin_link,
             &host,
+            &state.site,
         ),
     )
 }

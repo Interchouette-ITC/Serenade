@@ -7478,6 +7478,8 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "scraper",
+ "serde",
+ "serde_json",
  "serenade-admin",
  "serenade-filesystem",
  "serenade-finder",

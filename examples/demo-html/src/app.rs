@@ -18,6 +18,7 @@ use serenade_profiler::{
 use serenade_search::MemorySearchAdapter;
 use serenade_security::HmacCsrfTokenManager;
 use serenade_translation::{Locale, LocaleNegotiator, Translator};
+use serenade_view::escape_attr;
 use tracing_subscriber::prelude::*;
 
 use crate::admin::{
@@ -36,123 +37,160 @@ use crate::posts::{
 };
 use crate::search::{handle_search, rebuild_search_index};
 use crate::state::{
-    AppState, DEFAULT_ADMIN, DEFAULT_BIND, DEFAULT_CSRF, LOCALE_COOKIE, MAX_IMAGE_BYTES,
-    handle_locale_set, is_admin, ui_for,
+    AppState, DEFAULT_ADMIN, DEFAULT_BIND, DEFAULT_CSRF, LOCALE_COOKIE, MAX_CONFIGURED_IMAGE_BYTES,
+    MAX_IMAGE_BYTES, PostMode, SiteConfig, handle_locale_set, is_admin, is_safe_url,
+    max_image_data_for, normalize_base_path, parse_nav_links, prefixed_url, ui_for,
 };
 use crate::store::{FeedStore, NewPost};
 
+/// Extra request-body space for non-file form fields and the multipart envelope.
+const FORM_BODY_OVERHEAD_BYTES: usize = 1024 * 1024;
+
+/// Request-body limit: the configured image plus form overhead, never below the
+/// default limit so ordinary image-free submissions always reach validation.
+const fn payload_limit_for(max_image_bytes: usize) -> usize {
+    let with_overhead = max_image_bytes.saturating_add(FORM_BODY_OVERHEAD_BYTES);
+    if with_overhead > 2 * MAX_IMAGE_BYTES {
+        with_overhead
+    } else {
+        2 * MAX_IMAGE_BYTES
+    }
+}
+
+#[cfg(test)]
 fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
+    routes_with_base(admin_path, "")
+}
+
+fn routes_with_base(admin_path: &str, base_path: &str) -> Result<RouteCollection, HttpError> {
+    let p = |sub: &str| prefixed_url(base_path, sub);
+    let admin = p(admin_path);
     let mut collection = RouteCollection::new();
-    collection.add(Route::with_method("feed", "/", Method::Get))?;
+    collection.add(Route::with_method("healthz", p("/healthz"), Method::Get))?;
+    collection.add(Route::with_method("feed", p("/"), Method::Get))?;
     collection.add(Route::with_method(
         "feed_latest",
-        "/feed/latest",
+        p("/feed/latest"),
         Method::Get,
     ))?;
-    collection.add(Route::with_method("post_show", "/posts/{id}", Method::Get))?;
+    collection.add(Route::with_method("posts_index", p("/posts"), Method::Get))?;
+    collection.add(Route::with_method(
+        "post_show",
+        p("/posts/{id}"),
+        Method::Get,
+    ))?;
     collection.add(Route::with_method(
         "post_image",
-        "/posts/{id}/image",
+        p("/posts/{id}/image"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "comments_show",
-        "/posts/{id}/comments",
+        p("/posts/{id}/comments"),
         Method::Get,
     ))?;
-    collection.add(Route::with_method("search", "/search", Method::Get))?;
-    collection.add(Route::with_method("post_create", "/posts", Method::Post))?;
+    collection.add(Route::with_method("search", p("/search"), Method::Get))?;
+    collection.add(Route::with_method("post_create", p("/posts"), Method::Post))?;
     collection.add(Route::with_method(
         "comment_create",
-        "/posts/{id}/comments",
+        p("/posts/{id}/comments"),
         Method::Post,
     ))?;
     collection.add(Route::with_method(
         "post_like",
-        "/posts/{id}/like",
+        p("/posts/{id}/like"),
         Method::Post,
     ))?;
-    collection.add(Route::with_method("admin", admin_path, Method::Get))?;
+    collection.add(Route::with_method("admin", &admin, Method::Get))?;
     collection.add(Route::with_method(
         "admin_login",
-        format!("{admin_path}/login"),
+        format!("{admin}/login"),
         Method::Post,
     ))?;
     collection.add(Route::with_method(
         "admin_logout",
-        format!("{admin_path}/logout"),
+        format!("{admin}/logout"),
         Method::Post,
     ))?;
     collection.add(Route::with_method(
         "admin_approve",
-        format!("{admin_path}/comments/{{id}}/approve"),
+        format!("{admin}/comments/{{id}}/approve"),
         Method::Post,
     ))?;
     collection.add(Route::with_method(
         "admin_reject",
-        format!("{admin_path}/comments/{{id}}/reject"),
+        format!("{admin}/comments/{{id}}/reject"),
         Method::Post,
     ))?;
-    register_pending_post_routes(&mut collection, admin_path)?;
-    admin_crud::register_category_admin_routes(&mut collection, admin_path)?;
+    register_pending_post_routes(&mut collection, &admin)?;
+    admin_crud::register_category_admin_routes(&mut collection, &admin)?;
     collection.add(Route::with_method(
         "admin_post_edit_get",
-        format!("{admin_path}/posts/{{id}}/edit"),
+        format!("{admin}/posts/{{id}}/edit"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "admin_post_edit_post",
-        format!("{admin_path}/posts/{{id}}/edit"),
+        format!("{admin}/posts/{{id}}/edit"),
         Method::Post,
     ))?;
     collection.add(Route::with_method(
         "admin_post_delete",
-        format!("{admin_path}/posts/{{id}}/delete"),
+        format!("{admin}/posts/{{id}}/delete"),
         Method::Post,
     ))?;
-    register_asset_routes(&mut collection)?;
+    register_asset_routes(&mut collection, base_path)?;
     collection.add(Route::with_method(
         "locale_set",
-        "/locale/{code}",
+        p("/locale/{code}"),
         Method::Get,
     ))?;
     Ok(collection)
 }
 
-fn register_asset_routes(collection: &mut RouteCollection) -> Result<(), HttpError> {
+fn register_asset_routes(
+    collection: &mut RouteCollection,
+    base_path: &str,
+) -> Result<(), HttpError> {
+    let p = |sub: &str| prefixed_url(base_path, sub);
     collection.add(Route::with_method(
         "asset_css",
-        "/assets/myfeed.css",
+        p("/assets/myfeed.css"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_theme",
-        "/assets/theme/{name}",
+        p("/assets/theme/{name}"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_js",
-        "/assets/clitorine.js",
+        p("/assets/clitorine.js"),
+        Method::Get,
+    ))?;
+    collection.add(Route::with_method(
+        "asset_myfeed_js",
+        p("/assets/myfeed.js"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_favicon",
-        "/favicon.png",
+        p("/favicon.png"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_favicon_ico",
-        "/favicon.ico",
+        p("/favicon.ico"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_consent_cat",
-        "/serenade-consent-cat.png",
+        p("/serenade-consent-cat.png"),
         Method::Get,
     ))?;
     collection.add(Route::with_method(
         "asset_ferris_cookies",
-        "/Ferris-cookies.png",
+        p("/Ferris-cookies.png"),
         Method::Get,
     ))?;
     Ok(())
@@ -186,16 +224,53 @@ fn admin_path(value: &str) -> Result<String, String> {
         || !segment
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-        || ["feed", "posts", "search", "assets", "locale", "_profiler"].contains(&segment)
+        || [
+            "feed",
+            "posts",
+            "search",
+            "assets",
+            "locale",
+            "_profiler",
+            "healthz",
+        ]
+        .contains(&segment)
     {
         return Err("MYFEED_ADMIN_PATH must be a non-reserved single URL segment containing only letters, digits, '-' or '_'".into());
     }
     Ok(format!("/{segment}"))
 }
 
+/// The profiler index links "Back to app" to the host root; under a base path,
+/// point that link at the mounted application root instead.
+fn point_profiler_back_link_to_mount(response: Response, app_root: &str) -> Response {
+    if app_root == "/" {
+        return response;
+    }
+    let Ok(html) = std::str::from_utf8(response.body()) else {
+        return response;
+    };
+    let fixed = html.replacen(
+        "<a href=\"/\">Back to app</a>",
+        &format!("<a href=\"{}\">Back to app</a>", escape_attr(app_root)),
+        1,
+    );
+    response.with_body(fixed.into_bytes())
+}
+
 async fn handle(state: &AppState, request: &mut Request) -> Result<Response, HttpError> {
-    if let Some(response) = try_handle_profiler(&state.profiler, "/_profiler", request) {
-        return Ok(response);
+    if !state.site.base_path.is_empty() && request.path() == state.site.base_path {
+        let target = request.query().filter(|q| !q.is_empty()).map_or_else(
+            || format!("{}/", state.site.base_path),
+            |q| format!("{}/?{q}", state.site.base_path),
+        );
+        return Ok(crate::html::redirect(&target));
+    }
+    let profiler_path = state.site.url("/_profiler");
+    if let Some(response) = try_handle_profiler(&state.profiler, &profiler_path, request) {
+        return Ok(point_profiler_back_link_to_mount(
+            response,
+            &state.site.url("/"),
+        ));
     }
     state.matcher.apply(request)?;
     let _locale = state.negotiator.apply(request);
@@ -206,6 +281,8 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
         .map_or("", String::as_str);
 
     match route {
+        "healthz" => Ok(Response::text(200, "ok").with_header("cache-control", "no-store")),
+        "posts_index" => Ok(crate::html::redirect(&state.site.url("/"))),
         "feed" => feed_with_flash(state, request, None, false, false)
             .map(|response| preload_theme_image(state, request, response)),
         "feed_latest" => handle_latest(state),
@@ -232,7 +309,7 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
         "admin_post_delete" => handle_post_delete(state, request),
         "asset_css" => Ok(theme_css_response(state)),
         "asset_theme" => theme_asset_response(state, request),
-        "asset_js" => Ok(asset_response(
+        "asset_js" | "asset_myfeed_js" => Ok(asset_response(
             "text/javascript; charset=utf-8",
             include_bytes!("../assets/clitorine.min.js"),
         )),
@@ -260,7 +337,11 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
                     routes: state.matcher.collection(),
                     request,
                     ui: &ui,
-                    is_admin: is_admin(request, &state.admin_token),
+                    is_admin: is_admin(
+                        request,
+                        &state.admin_token,
+                        &state.site.admin_cookie_name(),
+                    ),
                 },
                 build_login_form,
             )?
@@ -276,7 +357,10 @@ fn preload_theme_image(state: &AppState, request: &Request, response: Response) 
     match &state.theme_preload_image {
         Some(name) => response.with_header(
             "link",
-            format!("</assets/theme/{name}>; rel=preload; as=image"),
+            format!(
+                "<{}>; rel=preload; as=image",
+                state.site.url(&format!("/assets/theme/{name}"))
+            ),
         ),
         None => response,
     }
@@ -488,6 +572,90 @@ fn load_translator() -> Result<Translator, Box<dyn std::error::Error>> {
     Ok(translator)
 }
 
+/// Locale negotiation for `MyFeed`: English default, plus French, Dutch, Russian and Ukrainian.
+fn locale_negotiator() -> LocaleNegotiator {
+    LocaleNegotiator::new(Locale::new("en").expect("en"))
+        .with_allowed(vec![
+            Locale::new("en").expect("en"),
+            Locale::new("fr").expect("fr"),
+            Locale::new("nl").expect("nl"),
+            Locale::new("ru").expect("ru"),
+            Locale::new("uk").expect("uk"),
+        ])
+        .with_cookie_name(LOCALE_COOKIE)
+}
+
+fn site_config_from_env() -> Result<SiteConfig, Box<dyn std::error::Error>> {
+    let base_path = match std::env::var("MYFEED_BASE_PATH") {
+        Ok(value) => normalize_base_path(&value)?,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(error) => return Err(format!("invalid MYFEED_BASE_PATH: {error}").into()),
+    };
+    let brand = std::env::var("MYFEED_BRAND")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "MyFeed".to_owned());
+    let tagline = std::env::var("MYFEED_TAGLINE")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let home_url = match std::env::var("MYFEED_HOME_URL") {
+        Ok(value) if !value.trim().is_empty() => {
+            if !is_safe_url(&value) {
+                return Err("MYFEED_HOME_URL must be http(s):// or a relative / path".into());
+            }
+            Some(value.trim().to_owned())
+        }
+        _ => None,
+    };
+    let nav_links = match std::env::var("MYFEED_NAV_LINKS") {
+        Ok(value) => parse_nav_links(&value)?,
+        Err(std::env::VarError::NotPresent) => Vec::new(),
+        Err(error) => return Err(format!("invalid MYFEED_NAV_LINKS: {error}").into()),
+    };
+    let post_mode = match std::env::var("MYFEED_POST_MODE") {
+        Ok(value) => PostMode::parse(&value)?,
+        Err(std::env::VarError::NotPresent) => PostMode::Moderated,
+        Err(error) => return Err(format!("invalid MYFEED_POST_MODE: {error}").into()),
+    };
+    let max_image_bytes = match std::env::var("MYFEED_MAX_IMAGE_BYTES") {
+        Ok(value) if !value.trim().is_empty() => {
+            let parsed = value
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "MYFEED_MAX_IMAGE_BYTES must be a positive integer")?;
+            if parsed == 0 || parsed > MAX_CONFIGURED_IMAGE_BYTES {
+                return Err(format!(
+                    "MYFEED_MAX_IMAGE_BYTES must be between 1 and {MAX_CONFIGURED_IMAGE_BYTES}"
+                )
+                .into());
+            }
+            parsed
+        }
+        _ => MAX_IMAGE_BYTES,
+    };
+    let analytics_enabled = std::env::var("MYFEED_ANALYTICS").map_or(true, |value| {
+        value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    let seed_sample = std::env::var("MYFEED_SEED_SAMPLE").map_or(true, |value| {
+        value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    let site = SiteConfig {
+        base_path,
+        brand,
+        tagline,
+        home_url,
+        nav_links,
+        post_mode,
+        max_image_bytes,
+        max_image_data: max_image_data_for(max_image_bytes),
+        analytics_enabled,
+        seed_sample,
+    };
+    Ok(site)
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let bind = std::env::var("MYFEED_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());
     let csrf_secret =
@@ -519,18 +687,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .transpose()?;
     let favicon_file = validate_theme_files(theme_css.as_deref())?;
 
+    let site = site_config_from_env()?;
+
     let db_path = std::env::var("MYFEED_DB").unwrap_or_else(|_| ".myfeed.sqlite".to_owned());
     let store = FeedStore::open(db_path);
-    seed_if_empty(&store);
+    if site.seed_sample {
+        seed_if_empty(&store);
+    }
     let index = MemorySearchAdapter::new();
     rebuild_search_index(&store, &index)?;
     let translator = load_translator()?;
-    let negotiator = LocaleNegotiator::new(Locale::new("en").expect("en"))
-        .with_allowed(vec![
-            Locale::new("en").expect("en"),
-            Locale::new("fr").expect("fr"),
-        ])
-        .with_cookie_name(LOCALE_COOKIE);
+    let negotiator = locale_negotiator();
 
     let profiler_enabled = std::env::var("MYFEED_PROFILER").map_or(true, |value| {
         value != "0" && !value.eq_ignore_ascii_case("false")
@@ -545,7 +712,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         store,
         index,
         csrf: HmacCsrfTokenManager::new(csrf_secret.as_bytes()),
-        matcher: UrlMatcher::new(routes(&admin_path)?),
+        matcher: UrlMatcher::new(routes_with_base(&admin_path, &site.base_path)?),
         admin_token,
         translator,
         negotiator,
@@ -556,6 +723,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         footer_html,
         show_admin_link: admin_path == "/admin",
         favicon_file,
+        site: site.clone(),
     });
 
     let state_for_handler = Arc::clone(&state);
@@ -571,17 +739,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
 
-    println!("demo-html listening on http://{bind}/");
-    println!("Admin: open {admin_path} and sign in with the configured token");
+    println!("demo-html listening on http://{bind}{}/", site.base_path);
+    println!(
+        "Admin: open {}{} and sign in with the configured token",
+        site.base_path, admin_path
+    );
     if profiler_enabled {
-        println!("Profiler: http://{bind}/_profiler (disable with MYFEED_PROFILER=0)");
+        println!(
+            "Profiler: http://{bind}{}/_profiler (disable with MYFEED_PROFILER=0)",
+            site.base_path
+        );
     }
 
+    // Keep room for ordinary form fields and the multipart envelope even when the
+    // image limit is tiny, and allow the configured image plus that overhead.
+    let payload_limit = payload_limit_for(site.max_image_bytes);
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(serenade_http_actix::listen_with_payload_limit(
         bind,
         async_kernel,
-        2 * MAX_IMAGE_BYTES,
+        payload_limit,
     ))?;
     Ok(())
 }
@@ -875,7 +1052,13 @@ mod tests {
             admin_token: DEFAULT_ADMIN.into(),
             translator,
             negotiator: LocaleNegotiator::new(locale.clone())
-                .with_allowed(vec![locale, Locale::new("fr").expect("fr")])
+                .with_allowed(vec![
+                    locale,
+                    Locale::new("fr").expect("fr"),
+                    Locale::new("nl").expect("nl"),
+                    Locale::new("ru").expect("ru"),
+                    Locale::new("uk").expect("uk"),
+                ])
                 .with_cookie_name(LOCALE_COOKIE),
             profiler: Arc::new(ProfileStore::new(50)),
             notifier: NullTransport::new(),
@@ -884,6 +1067,7 @@ mod tests {
             footer_html: None,
             show_admin_link: true,
             favicon_file: None,
+            site: SiteConfig::default(),
         }
     }
 
@@ -1603,5 +1787,438 @@ mod tests {
         let html = admin.body_str().expect("admin HTML");
         assert!(!html.contains("G-LX5NNQER1V"));
         assert!(!html.contains("consent-banner"));
+    }
+
+    #[test]
+    fn healthz_and_posts_get_redirect_work_at_root_and_base_path() {
+        let root_state = state();
+        let health = get(&root_state, "/healthz", "", false).expect("healthz");
+        assert_eq!(health.status(), 200);
+        assert_eq!(health.body_str().unwrap(), "ok");
+
+        let posts_redir = get(&root_state, "/posts", "", false).expect("GET /posts");
+        assert_eq!(posts_redir.status(), 303);
+        assert_eq!(posts_redir.headers().get("location"), Some("/"));
+
+        let mut wall_state = state();
+        wall_state.site.base_path = "/wall".into();
+        wall_state.matcher =
+            UrlMatcher::new(routes_with_base("/studio-wall", "/wall").expect("wall routes"));
+        wall_state.show_admin_link = false;
+
+        let wall_health = get(&wall_state, "/wall/healthz", "", false).expect("wall healthz");
+        assert_eq!(wall_health.status(), 200);
+
+        let no_slash = get(&wall_state, "/wall", "", false).expect("/wall redirect");
+        assert_eq!(no_slash.status(), 303);
+        assert_eq!(no_slash.headers().get("location"), Some("/wall/"));
+
+        let wall_posts = get(&wall_state, "/wall/posts", "", false).expect("/wall/posts redirect");
+        assert_eq!(wall_posts.status(), 303);
+        assert_eq!(wall_posts.headers().get("location"), Some("/wall/"));
+
+        let wall_js = get(&wall_state, "/wall/assets/myfeed.js", "", false).expect("myfeed.js");
+        assert_eq!(wall_js.status(), 200);
+    }
+
+    #[test]
+    fn base_path_whitelabel_admin_only_and_five_locales_render() {
+        use serenade_security::CsrfTokenManager;
+
+        let mut s = state();
+        s.site = SiteConfig {
+            base_path: "/wall".into(),
+            brand: "Studio Notes - Wall".into(),
+            tagline: Some("Studio notes".into()),
+            home_url: Some("https://studio.example/".into()),
+            nav_links: vec![crate::state::NavLink {
+                label: "Works".into(),
+                url: "https://studio.example/en/works".into(),
+            }],
+            post_mode: PostMode::AdminOnly,
+            max_image_bytes: 8 * 1024 * 1024,
+            max_image_data: max_image_data_for(8 * 1024 * 1024),
+            analytics_enabled: false,
+            seed_sample: false,
+        };
+        s.matcher =
+            UrlMatcher::new(routes_with_base("/secret-wall", "/wall").expect("wall routes"));
+        s.show_admin_link = false;
+
+        let post = s.store.add_post(NewPost {
+            body: "<p>Fresque</p>".into(),
+            embed_url: None,
+            image_data: Some("data:image/png;base64,iVBORw0KGgo=".into()),
+            category: "Work".into(),
+        });
+
+        let feed = get(&s, "/wall/", "", false).expect("wall feed");
+        let html = feed.body_str().unwrap();
+        assert!(html.contains("Studio Notes - Wall"));
+        assert!(html.contains("Studio notes"));
+        assert!(html.contains("https://studio.example/en/works"));
+        assert!(html.contains("data-base-path=\"/wall\""));
+        assert!(html.contains("/wall/assets/myfeed.css"));
+        assert!(html.contains("/wall/assets/myfeed.js"));
+        assert!(html.contains("/wall/locale/nl"));
+        assert!(html.contains("/wall/locale/ru"));
+        assert!(html.contains("/wall/locale/uk"));
+        assert!(html.contains(&format!("/wall/posts/{}/image", post.id)));
+        assert!(
+            !html.contains("composer-trigger"),
+            "admin_only must hide visitor composer"
+        );
+        assert!(
+            !html.contains("consent-banner"),
+            "analytics=0 must hide consent banner"
+        );
+
+        let token = s.csrf.get_token("post").unwrap();
+        let mut req = Request::new(Method::Post, "/wall/posts")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(format!("_token={}&body=hello&category=Work", token.value()).into_bytes());
+        let err = handle(&s, &mut req).unwrap_err();
+        assert_eq!(err.status_code(), 403);
+
+        let login_token = s.csrf.get_token("admin-login").unwrap();
+        let mut login_req = Request::new(Method::Post, "/wall/secret-wall/login")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(
+                format!("_token={}&token={DEFAULT_ADMIN}", login_token.value()).into_bytes(),
+            );
+        let login_response = handle(&s, &mut login_req).expect("admin login");
+        assert_eq!(login_response.status(), 303);
+        assert_eq!(
+            login_response.headers().get("location"),
+            Some("/wall/secret-wall")
+        );
+        assert!(
+            login_response
+                .headers()
+                .get("set-cookie")
+                .unwrap()
+                .contains("Path=/wall;")
+        );
+
+        let nl = get(&s, "/wall/locale/nl", "", false).expect("nl locale");
+        assert_eq!(nl.status(), 303);
+        assert_eq!(nl.headers().get("location"), Some("/wall/"));
+        assert!(
+            nl.headers()
+                .get("set-cookie")
+                .unwrap()
+                .contains("_locale=nl; Path=/wall;")
+        );
+
+        let ru = get(&s, "/wall/locale/ru", "", false).expect("ru locale");
+        assert!(
+            ru.headers()
+                .get("set-cookie")
+                .unwrap()
+                .contains("_locale=ru; Path=/wall;")
+        );
+
+        let uk = get(&s, "/wall/locale/uk", "", false).expect("uk locale");
+        assert_eq!(uk.status(), 303);
+        assert_eq!(uk.headers().get("location"), Some("/wall/"));
+        assert!(
+            uk.headers()
+                .get("set-cookie")
+                .unwrap()
+                .contains("_locale=uk; Path=/wall;")
+        );
+    }
+
+    #[test]
+    fn nav_links_and_base_path_validation() {
+        assert_eq!(normalize_base_path("").unwrap(), "");
+        assert_eq!(normalize_base_path("/").unwrap(), "");
+        assert_eq!(normalize_base_path("/wall/").unwrap(), "/wall");
+        assert!(normalize_base_path("wall").is_err());
+        assert!(normalize_base_path("/wall/../bad").is_err());
+        assert!(parse_nav_links(r#"[{"label":"Bad","url":"javascript:alert(1)"}]"#).is_err());
+        assert_eq!(
+            parse_nav_links(r#"[{"label":"Home","url":"https://example.com/"}]"#)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    fn mounted_state(base_path: &str, admin_path: &str) -> AppState {
+        let mut s = state();
+        s.site.base_path = base_path.to_owned();
+        s.matcher =
+            UrlMatcher::new(routes_with_base(admin_path, base_path).expect("mounted routes"));
+        s
+    }
+
+    fn multipart_body(boundary: &str, token: &str, image: Option<&[u8]>) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (name, value) in [
+            ("_token", token),
+            ("body", "<p>edited</p>"),
+            ("category", "Work"),
+        ] {
+            body.extend(
+                format!(
+                    "--{boundary}C1LFContent-Disposition: form-data; name=Q{name}QC1LFC1LF{value}C1LF"
+                )
+                .replace("C1LF", "\r\n")
+                .replace('Q', "\"")
+                .as_bytes(),
+            );
+        }
+        if let Some(image) = image {
+            body.extend(
+                format!(
+                    "--{boundary}C1LFContent-Disposition: form-data; name=QimageQ; filename=Qimage.pngQC1LFContent-Type: image/pngC1LFC1LF"
+                )
+                .replace("C1LF", "\r\n")
+                .replace('Q', "\"")
+                .as_bytes(),
+            );
+            body.extend_from_slice(image);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend(
+            format!("--{boundary}--C1LF")
+                .replace("C1LF", "\r\n")
+                .as_bytes(),
+        );
+        body
+    }
+
+    #[test]
+    fn mounted_admin_session_ignores_legacy_root_cookie_and_logout_clears_it() {
+        use serenade_security::CsrfTokenManager;
+
+        let s = mounted_state("/wall", "/secret-wall");
+        let login_token = s.csrf.get_token("admin-login").unwrap();
+        let mut login_req = Request::new(Method::Post, "/wall/secret-wall/login")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_body(
+                format!("_token={}&token={DEFAULT_ADMIN}", login_token.value()).into_bytes(),
+            );
+        let login = handle(&s, &mut login_req).expect("admin login");
+        let cookie = login.headers().get("set-cookie").unwrap().to_owned();
+        assert!(
+            cookie.starts_with(&format!(
+                "myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}; Path=/wall;"
+            )),
+            "{cookie}"
+        );
+
+        let mut legacy = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("myfeed_admin={DEFAULT_ADMIN}"));
+        let legacy_page = handle(&s, &mut legacy).expect("legacy cookie request");
+        assert!(
+            legacy_page.body_str().unwrap().contains("Admin token"),
+            "legacy root cookie must not authenticate under a base path"
+        );
+
+        let mut current = Request::new(Method::Get, "/wall/secret-wall").with_header(
+            "cookie",
+            format!("myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}"),
+        );
+        let current_page = handle(&s, &mut current).expect("mounted cookie request");
+        assert!(!current_page.body_str().unwrap().contains("Admin token"));
+
+        let logout_token = s.csrf.get_token("admin-logout").unwrap();
+        let mut logout_req = Request::new(Method::Post, "/wall/secret-wall/logout")
+            .with_header("content-type", "application/x-www-form-urlencoded")
+            .with_header(
+                "cookie",
+                format!("myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}"),
+            )
+            .with_body(format!("_token={}", logout_token.value()).into_bytes());
+        let logout = handle(&s, &mut logout_req).expect("logout");
+        let cleared = logout.headers().get("set-cookie").unwrap();
+        assert!(
+            cleared.starts_with("myfeed_admin_mounted_2fwall=; Path=/wall;")
+                && cleared.contains("Max-Age=0"),
+            "{cleared}"
+        );
+
+        let root = state();
+        assert_eq!(root.site.admin_cookie_name(), "myfeed_admin");
+    }
+
+    #[test]
+    fn base_path_is_exposed_on_the_html_element_for_head_scripts() {
+        let s = mounted_state("/wall", "/admin");
+        let feed = get(&s, "/wall/", "", false).expect("feed");
+        let html = feed.body_str().unwrap();
+        assert!(
+            html.contains("<html lang=\"en\" data-base-path=\"/wall\">"),
+            "{html}"
+        );
+        assert!(
+            crate::analytics::HEAD_SCRIPT
+                .contains("document.documentElement.getAttribute(\"data-base-path\")")
+        );
+    }
+
+    #[test]
+    fn category_admin_pages_keep_the_base_path_in_assets() {
+        let s = mounted_state("/wall", "/admin");
+        let mut request = Request::new(Method::Get, "/wall/admin/categories")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"));
+        let response = handle(&s, &mut request).expect("categories");
+        assert_eq!(response.status(), 200);
+        let html = response.body_str().unwrap();
+        assert!(html.contains("href=\"/wall/assets/myfeed.css"), "{html}");
+        assert!(html.contains("src=\"/wall/assets/myfeed.js"), "{html}");
+        assert!(!html.contains("href=\"/assets/myfeed.css"));
+    }
+
+    #[test]
+    fn composer_forms_carry_the_configured_image_limit() {
+        let mut s = state();
+        s.site.max_image_bytes = 4 * 1024 * 1024;
+        let feed = get(&s, "/", "", false).expect("feed");
+        assert!(
+            feed.body_str()
+                .unwrap()
+                .contains("data-max-image-bytes=\"4194304\"")
+        );
+    }
+
+    #[test]
+    fn payload_limit_keeps_room_for_forms_and_large_images() {
+        assert_eq!(payload_limit_for(1), 2 * MAX_IMAGE_BYTES);
+        assert_eq!(payload_limit_for(MAX_IMAGE_BYTES), 2 * MAX_IMAGE_BYTES);
+        assert_eq!(payload_limit_for(20 * 1024 * 1024), 21 * 1024 * 1024);
+    }
+
+    #[test]
+    fn uploads_above_the_default_multipart_limit_reach_the_image_check() {
+        use serenade_security::CsrfTokenManager;
+
+        let mut s = state();
+        seed_if_empty(&s.store);
+        s.site.max_image_bytes = 20 * 1024 * 1024;
+        s.site.max_image_data = max_image_data_for(s.site.max_image_bytes);
+        let token = s.csrf.get_token("edit-2").unwrap();
+        let boundary = "myfeed-large-boundary";
+        let image = vec![b'a'; 9 * 1024 * 1024];
+        let mut request = Request::new(Method::Post, "/admin/posts/2/edit")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"))
+            .with_header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .with_body(multipart_body(boundary, token.value(), Some(&image)));
+        let response = handle(&s, &mut request).expect("edit response");
+        assert_eq!(response.headers().get("location"), Some("/posts/2"));
+        assert!(s.store.image_data(2).unwrap().is_some());
+    }
+
+    #[test]
+    fn text_only_edit_keeps_an_image_larger_than_a_lowered_limit() {
+        use serenade_security::CsrfTokenManager;
+
+        let mut s = state();
+        seed_if_empty(&s.store);
+        let before = s.store.image_data(2).unwrap().expect("seed image");
+        s.site.max_image_bytes = 16;
+        s.site.max_image_data = max_image_data_for(16);
+        let token = s.csrf.get_token("edit-2").unwrap();
+        let boundary = "myfeed-keep-boundary";
+        let mut request = Request::new(Method::Post, "/admin/posts/2/edit")
+            .with_header("Authorization", format!("Bearer {DEFAULT_ADMIN}"))
+            .with_header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .with_body(multipart_body(boundary, token.value(), None));
+        let response = handle(&s, &mut request).expect("edit response");
+        assert_eq!(response.headers().get("location"), Some("/posts/2"));
+        assert_eq!(
+            s.store.image_data(2).unwrap().as_deref(),
+            Some(before.as_str())
+        );
+        let post = s.store.get_post(2).unwrap();
+        assert!(post.body.contains("edited"), "{}", post.body);
+    }
+
+    #[test]
+    fn profiler_back_link_points_to_the_mounted_root() {
+        let root = state();
+        let page = get(&root, "/_profiler", "", false).expect("root profiler");
+        assert!(
+            page.body_str()
+                .unwrap()
+                .contains("<a href=\"/\">Back to app</a>"),
+            "root profiler keeps the host root link"
+        );
+
+        let mounted = mounted_state("/wall", "/admin");
+        let page = get(&mounted, "/wall/_profiler", "", false).expect("mounted profiler");
+        let html = page.body_str().unwrap();
+        assert!(html.contains("<a href=\"/wall/\">Back to app</a>"),);
+        assert!(!html.contains("<a href=\"/\">Back to app</a>"), "{html}");
+    }
+
+    #[test]
+    fn stored_image_over_a_lowered_limit_is_still_served() {
+        let mut s = state();
+        seed_if_empty(&s.store);
+        let stored = s.store.image_data(2).unwrap().expect("seed image");
+        let before = get(&s, "/posts/2/image", "", false).expect("image before");
+        assert_eq!(before.status(), 200);
+        let before_body = before.body().to_vec();
+        assert!(!before_body.is_empty(), "stored image body");
+
+        s.site.max_image_bytes = 1;
+        s.site.max_image_data = max_image_data_for(1);
+        assert!(stored.len() > s.site.max_image_data);
+        let after = get(&s, "/posts/2/image", "", false).expect("image after lowered limit");
+        assert_eq!(after.status(), 200);
+        assert_eq!(after.body(), before_body.as_slice());
+    }
+
+    #[test]
+    fn mounted_admin_cookie_names_differ_per_base_path() {
+        let name = |base: &str| mounted_state(base, "/admin").site.admin_cookie_name();
+        assert_eq!(state().site.admin_cookie_name(), "myfeed_admin");
+        assert_eq!(name("/wall"), "myfeed_admin_mounted_2fwall");
+        let names = [
+            name("/wall"),
+            name("/wall/inner"),
+            name("/wall_inner"),
+            name("/wall-inner"),
+            name("/other"),
+        ];
+        let unique: std::collections::HashSet<&String> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+
+        // A sibling mount's session cookie does not authenticate here.
+        let s = mounted_state("/wall", "/secret-wall");
+        let sibling = name("/wall/inner");
+        let mut request = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("{sibling}={DEFAULT_ADMIN}"));
+        let page = handle(&s, &mut request).expect("sibling cookie request");
+        assert!(page.body_str().unwrap().contains("Admin token"));
+        let own = s.site.admin_cookie_name();
+        let mut request = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("{own}={DEFAULT_ADMIN}"));
+        let page = handle(&s, &mut request).expect("own cookie request");
+        assert!(!page.body_str().unwrap().contains("Admin token"));
+    }
+
+    #[test]
+    fn base_path_rejects_dot_segments_and_prefixes_matching_routes() {
+        assert!(normalize_base_path("/wall/.").is_err());
+        assert!(normalize_base_path("/./wall").is_err());
+        assert_eq!(normalize_base_path("/v1.2").unwrap(), "/v1.2");
+        assert_eq!(prefixed_url("/feed", "/feed/latest"), "/feed/feed/latest");
+        assert_eq!(prefixed_url("/feed", "/"), "/feed/");
+        assert_eq!(prefixed_url("/admin", "/admin"), "/admin/admin");
+        assert_eq!(prefixed_url("", "/feed/latest"), "/feed/latest");
+
+        let s = mounted_state("/feed", "/admin");
+        let latest = get(&s, "/feed/feed/latest", "", true).expect("mounted latest");
+        assert_eq!(latest.status(), 200);
     }
 }

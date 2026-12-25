@@ -31,6 +31,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] 
 scraper = "0.24"
 url = "2"
 base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 rusqlite = { version = "0.41", features = ["bundled"] }
 serenade-admin = { workspace = true }
 serenade-form = { workspace = true }

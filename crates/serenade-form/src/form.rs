@@ -9,8 +9,8 @@ use serenade_validator::{Constraint, ConstraintViolationList, RecursiveValidator
 
 use crate::collection::collection_field_name;
 use crate::file::UploadedFile;
-use crate::kind::{FieldConfig, FieldKind, FileOptions};
-use crate::multipart::parse_form_body;
+use crate::kind::{DEFAULT_MAX_MULTIPART_BODY, FieldConfig, FieldKind, FileOptions};
+use crate::multipart::parse_form_body_with_limit;
 use crate::render::RenderedForm;
 use crate::theme::{form_csrf, form_row};
 use crate::transformer::{DataTransformer, join_multi};
@@ -86,6 +86,7 @@ pub struct Form {
     submitted: bool,
     violations: ConstraintViolationList,
     files: HashMap<String, UploadedFile>,
+    max_multipart_body: u64,
 }
 
 impl Form {
@@ -93,6 +94,15 @@ impl Form {
     #[must_use]
     pub fn builder(name: impl Into<String>) -> FormBuilder {
         FormBuilder::new(name)
+    }
+
+    /// Sets the maximum accepted multipart body size in bytes.
+    ///
+    /// Defaults to the crate default multipart body limit. Raise it when a file
+    /// field accepts uploads larger than that default, leaving room for the other
+    /// fields and the multipart envelope. Per-file limits still apply.
+    pub const fn set_max_multipart_body(&mut self, max_body: u64) {
+        self.max_multipart_body = max_body;
     }
 
     /// Form name / CSRF intention id.
@@ -200,10 +210,11 @@ impl Form {
             return Ok(FormStatus::NotSubmitted);
         }
         let file_options = self.file_options_map();
-        let parsed = parse_form_body(
+        let parsed = parse_form_body_with_limit(
             request.headers().get("content-type"),
             request.body(),
             &file_options,
+            self.max_multipart_body,
         )?;
         if self.csrf_enabled {
             let submitted = parsed
@@ -499,6 +510,7 @@ impl FormBuilder {
             submitted: false,
             violations: ConstraintViolationList::new(),
             files: HashMap::new(),
+            max_multipart_body: DEFAULT_MAX_MULTIPART_BODY,
         }
     }
 }
