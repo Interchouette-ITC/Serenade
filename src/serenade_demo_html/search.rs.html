@@ -142,15 +142,17 @@
 <a href=#142 id=142 data-nosnippet>142</a>            category,
 <a href=#143 id=143 data-nosnippet>143</a>        })
 <a href=#144 id=144 data-nosnippet>144</a>        .collect();
-<a href=#145 id=145 data-nosnippet>145</a>    html_response(
-<a href=#146 id=146 data-nosnippet>146</a>        <span class="number">200</span>,
-<a href=#147 id=147 data-nosnippet>147</a>        search_page(
-<a href=#148 id=148 data-nosnippet>148</a>            <span class="kw-2">&amp;</span>ui,
-<a href=#149 id=149 data-nosnippet>149</a>            state.matcher.collection(),
-<a href=#150 id=150 data-nosnippet>150</a>            <span class="kw-2">&amp;</span>q,
-<a href=#151 id=151 data-nosnippet>151</a>            <span class="kw-2">&amp;</span>hit_views,
-<a href=#152 id=152 data-nosnippet>152</a>            state.show_admin_link,
-<a href=#153 id=153 data-nosnippet>153</a>        ),
-<a href=#154 id=154 data-nosnippet>154</a>    )
-<a href=#155 id=155 data-nosnippet>155</a>}
+<a href=#145 id=145 data-nosnippet>145</a>    <span class="kw">let </span>host = <span class="kw">crate</span>::analytics::request_host(request);
+<a href=#146 id=146 data-nosnippet>146</a>    html_response(
+<a href=#147 id=147 data-nosnippet>147</a>        <span class="number">200</span>,
+<a href=#148 id=148 data-nosnippet>148</a>        search_page(
+<a href=#149 id=149 data-nosnippet>149</a>            <span class="kw-2">&amp;</span>ui,
+<a href=#150 id=150 data-nosnippet>150</a>            state.matcher.collection(),
+<a href=#151 id=151 data-nosnippet>151</a>            <span class="kw-2">&amp;</span>q,
+<a href=#152 id=152 data-nosnippet>152</a>            <span class="kw-2">&amp;</span>hit_views,
+<a href=#153 id=153 data-nosnippet>153</a>            state.show_admin_link,
+<a href=#154 id=154 data-nosnippet>154</a>            <span class="kw-2">&amp;</span>host,
+<a href=#155 id=155 data-nosnippet>155</a>        ),
+<a href=#156 id=156 data-nosnippet>156</a>    )
+<a href=#157 id=157 data-nosnippet>157</a>}
 </code></pre></div></section></main></body></html>

@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["BANNER_HTML","HEAD_SCRIPT"]};
+window.SIDEBAR_ITEMS = {"constant":["HEAD_SCRIPT","ITC_BANNER","SERENADE_BANNER"],"fn":["banner_html","is_itc_host","normalize_host","request_host"]};
