@@ -10,7 +10,7 @@ use serenade_validator::NotBlank;
 use serenade_view::{escape_attr, escape_html, path};
 
 use crate::html::emoji_picker;
-use crate::state::MAX_IMAGE_BYTES;
+use crate::state::prefixed_url;
 use crate::store::Post;
 
 fn extract_csrf_hidden(form_html: &str) -> String {
@@ -33,10 +33,22 @@ pub fn build_post_form(
     csrf: &HmacCsrfTokenManager,
     routes: &RouteCollection,
     categories: &[String],
+    base_path: &str,
+    max_image_bytes: usize,
 ) -> Result<String, HttpError> {
     let action = path(routes, "post_create", &[])?;
     let cancel = path(routes, "feed", &[])?;
-    build_composer_form(csrf, categories, "post", &action, None, "Post", &cancel)
+    build_composer_form(
+        csrf,
+        categories,
+        "post",
+        &action,
+        None,
+        "Post",
+        &cancel,
+        base_path,
+        max_image_bytes,
+    )
 }
 
 pub fn build_edit_form(
@@ -44,11 +56,13 @@ pub fn build_edit_form(
     routes: &RouteCollection,
     categories: &[String],
     post: &Post,
+    base_path: &str,
+    max_image_bytes: usize,
 ) -> Result<String, HttpError> {
     let name = format!("edit-{}", post.id);
     let id = post.id.to_string();
     let action = path(routes, "admin_post_edit_post", &[("id", id.as_str())])?;
-    let cancel = format!("/posts/{}", post.id);
+    let cancel = prefixed_url(base_path, &format!("/posts/{}", post.id));
     build_composer_form(
         csrf,
         categories,
@@ -57,13 +71,15 @@ pub fn build_edit_form(
         Some(post),
         "Save changes",
         &cancel,
+        base_path,
+        max_image_bytes,
     )
 }
 
-fn image_file_options() -> FileOptions {
+fn image_file_options(max_image_bytes: usize) -> FileOptions {
     FileOptions {
         accept: Some("image/*".into()),
-        max_size: MAX_IMAGE_BYTES as u64,
+        max_size: max_image_bytes.max(1) as u64,
         mime_types: vec![
             "image/png".into(),
             "image/jpeg".into(),
@@ -87,7 +103,11 @@ fn category_choice_options(categories: &[String]) -> ChoiceOptions {
     }
 }
 
-pub fn build_post_bind_form(name: impl Into<String>, categories: &[String]) -> Form {
+pub fn build_post_bind_form(
+    name: impl Into<String>,
+    categories: &[String],
+    max_image_bytes: usize,
+) -> Form {
     Form::builder(name)
         .field_config(
             "body",
@@ -95,7 +115,11 @@ pub fn build_post_bind_form(name: impl Into<String>, categories: &[String]) -> F
             vec![],
         )
         .field("embed_url", vec![])
-        .field_config("image", FieldConfig::File(image_file_options()), vec![])
+        .field_config(
+            "image",
+            FieldConfig::File(image_file_options(max_image_bytes)),
+            vec![],
+        )
         .field_config(
             "category",
             FieldConfig::Choice(category_choice_options(categories)),
@@ -112,6 +136,8 @@ fn build_composer_form(
     post: Option<&Post>,
     submit_label: &str,
     cancel_href: &str,
+    base_path: &str,
+    max_image_bytes: usize,
 ) -> Result<String, HttpError> {
     let mut form = Form::builder(form_name)
         .action(action)
@@ -121,7 +147,11 @@ fn build_composer_form(
             vec![],
         )
         .field("embed_url", vec![])
-        .field_config("image", FieldConfig::File(image_file_options()), vec![])
+        .field_config(
+            "image",
+            FieldConfig::File(image_file_options(max_image_bytes)),
+            vec![],
+        )
         .field_config(
             "category",
             FieldConfig::Choice(category_choice_options(categories)),
@@ -153,14 +183,15 @@ fn build_composer_form(
         form_widget(category_field).map_err(|err| HttpError::failed(err.to_string()))?;
     let emojis = emoji_picker();
     let embed_value = post.and_then(|p| p.embed_url.as_deref()).unwrap_or("");
-    let existing_preview =
-        post.filter(|p| p.has_image)
-            .map_or(String::new(), |post| {
-                format!(
-                    r#"<img class="img-fluid rounded border" alt="current media" src="/posts/{id}/image" />"#,
-                    id = post.id,
-                )
-            });
+    let existing_preview = post.filter(|p| p.has_image).map_or(String::new(), |post| {
+        format!(
+            r#"<img class="img-fluid rounded border" alt="current media" src="{src}" />"#,
+            src = escape_attr(&prefixed_url(
+                base_path,
+                &format!("/posts/{}/image", post.id)
+            )),
+        )
+    });
     let initial_attr = post.map_or(String::new(), |p| {
         format!(
             r#" data-initial-html="{html}""#,

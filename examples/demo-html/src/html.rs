@@ -10,6 +10,7 @@ use crate::embed::{article_html, embed_html};
 use crate::emoji::picker_html;
 use crate::i18n::Ui;
 use crate::preview::LinkPreview;
+use crate::state::{SiteConfig, prefixed_url};
 use crate::store::{Comment, CommentBatch, FeedBatch, Post};
 
 const BOOTSTRAP_CSS: &str =
@@ -22,13 +23,46 @@ const QUILL_JS: &str = "https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js";
 /// Full HTML document with Bootstrap, Quill, and Clitorine.
 #[must_use]
 pub fn document(title: &str, body: &str, composer_open: bool, lang: &str, host: &str) -> String {
-    render_document(title, body, composer_open, lang, true, host)
+    render_document(title, body, composer_open, lang, true, host, "")
+}
+
+/// Public HTML document configured with site base path and analytics toggle.
+#[must_use]
+pub fn document_for_site(
+    title: &str,
+    body: &str,
+    composer_open: bool,
+    lang: &str,
+    host: &str,
+    site: &SiteConfig,
+) -> String {
+    render_document(
+        title,
+        body,
+        composer_open,
+        lang,
+        site.analytics_enabled,
+        host,
+        &site.base_path,
+    )
 }
 
 /// Admin HTML document without analytics or the consent banner.
 #[must_use]
 pub fn admin_document(title: &str, body: &str, composer_open: bool, lang: &str) -> String {
-    render_document(title, body, composer_open, lang, false, "")
+    render_document(title, body, composer_open, lang, false, "", "")
+}
+
+/// Admin HTML document with optional base path.
+#[must_use]
+pub fn admin_document_with_base(
+    title: &str,
+    body: &str,
+    composer_open: bool,
+    lang: &str,
+    base_path: &str,
+) -> String {
+    render_document(title, body, composer_open, lang, false, "", base_path)
 }
 
 fn render_document(
@@ -38,10 +72,18 @@ fn render_document(
     lang: &str,
     analytics: bool,
     host: &str,
+    base_path: &str,
 ) -> String {
     let open_flag = if composer_open { "1" } else { "0" };
-    let css = asset("myfeed.css?v=13").unwrap_or_else(|_| "/assets/myfeed.css?v=13".into());
-    let js = asset("clitorine.js?v=10").unwrap_or_else(|_| "/assets/clitorine.js?v=10".into());
+    let css = prefixed_url(
+        base_path,
+        &asset("myfeed.css?v=14").unwrap_or_else(|_| "/assets/myfeed.css?v=14".into()),
+    );
+    let js = prefixed_url(
+        base_path,
+        &asset("myfeed.js?v=11").unwrap_or_else(|_| "/assets/myfeed.js?v=11".into()),
+    );
+    let favicon = prefixed_url(base_path, "/favicon.ico");
     let analytics_head = if analytics { HEAD_SCRIPT } else { "" };
     let analytics_banner = if analytics { banner_html(host) } else { "" };
     format!(
@@ -50,14 +92,14 @@ fn render_document(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+<link rel="icon" type="image/x-icon" href="{favicon}" />
 <title>{title}</title>
 <link rel="stylesheet" href="{BOOTSTRAP_CSS}" />
 <link rel="stylesheet" href="{QUILL_CSS}" />
 <link rel="stylesheet" href="{css}" />
 {analytics_head}
 </head>
-<body class="myfeed" data-composer-open="{open_flag}">
+<body class="myfeed" data-composer-open="{open_flag}" data-base-path="{base_path}">
 {body}
 {analytics_banner}
 <script src="{BOOTSTRAP_JS}"></script>
@@ -66,39 +108,39 @@ fn render_document(
 </body>
 </html>"#,
         lang = escape_attr(lang),
+        favicon = escape_attr(&favicon),
         title = escape_html(title),
         css = escape_attr(&css),
         js = escape_attr(&js),
+        base_path = escape_attr(base_path),
     )
 }
 
 fn locale_switcher(ui: &Ui<'_>, routes: &RouteCollection) -> String {
     partial(|| {
         let active = ui.locale().language();
-        let en_class = if active == "en" {
-            "btn btn-sm btn-primary"
-        } else {
-            "btn btn-sm btn-outline-secondary"
-        };
-        let fr_class = if active == "fr" {
-            "btn btn-sm btn-primary"
-        } else {
-            "btn btn-sm btn-outline-secondary"
-        };
-        let en_href =
-            path(routes, "locale_set", &[("code", "en")]).unwrap_or_else(|_| "/locale/en".into());
-        let fr_href =
-            path(routes, "locale_set", &[("code", "fr")]).unwrap_or_else(|_| "/locale/fr".into());
-        format!(
-            r#"<span class="btn-group" role="group" aria-label="Language">
-  <a class="{en_class}" href="{en_href}">{en}</a>
-  <a class="{fr_class}" href="{fr_href}">{fr}</a>
-</span>"#,
-            en_href = escape_attr(&en_href),
-            fr_href = escape_attr(&fr_href),
-            en = escape_html(&ui.t("lang_en")),
-            fr = escape_html(&ui.t("lang_fr")),
-        )
+        let mut buttons = String::new();
+        for (code, key) in [
+            ("en", "lang_en"),
+            ("fr", "lang_fr"),
+            ("nl", "lang_nl"),
+            ("ru", "lang_ru"),
+        ] {
+            let class = if active == code {
+                "btn btn-sm btn-primary"
+            } else {
+                "btn btn-sm btn-outline-secondary"
+            };
+            let href = path(routes, "locale_set", &[("code", code)])
+                .unwrap_or_else(|_| format!("/locale/{code}"));
+            let _ = write!(
+                buttons,
+                r#"<a class="{class}" href="{href}">{label}</a>"#,
+                href = escape_attr(&href),
+                label = escape_html(&ui.t(key)),
+            );
+        }
+        format!(r#"<span class="btn-group" role="group" aria-label="Language">{buttons}</span>"#)
     })
 }
 
@@ -113,9 +155,34 @@ fn public_admin_link(ui: &Ui<'_>, href: &str, show: bool) -> String {
     )
 }
 
-fn public_tagline(ui: &Ui<'_>) -> String {
+fn public_brand_html(site: &SiteConfig, feed_href: &str) -> String {
+    let brand = escape_html(&site.brand);
+    let href = site.home_url.as_deref().unwrap_or(feed_href);
+    format!(
+        r#"<a class="myfeed-brand-link text-decoration-none text-reset" href="{href}">{brand}</a>"#,
+        href = escape_attr(href)
+    )
+}
+
+fn public_tagline(ui: &Ui<'_>, site: &SiteConfig) -> String {
+    if let Some(custom) = &site.tagline {
+        return escape_html(custom);
+    }
     escape_html(&ui.t("tagline"))
         .replace("Serenade", r#"<a href="https://serenade.rs/">Serenade</a>"#)
+}
+
+fn extra_nav_links(site: &SiteConfig) -> String {
+    let mut out = String::new();
+    for link in &site.nav_links {
+        let _ = write!(
+            out,
+            r#"<a class="link-secondary myfeed-extra-link" href="{href}">{label}</a>"#,
+            href = escape_attr(&link.url),
+            label = escape_html(&link.label),
+        );
+    }
+    out
 }
 
 /// Inputs for the public feed page.
@@ -137,6 +204,8 @@ pub struct FeedView<'a> {
     pub show_admin_link: bool,
     /// Request `Host` used to pick the analytics profile.
     pub host: &'a str,
+    /// Site branding, base path, nav links, and posting policy.
+    pub site: &'a SiteConfig,
 }
 
 fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
@@ -151,26 +220,16 @@ fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
 #[must_use]
 pub fn feed_page(view: &FeedView<'_>) -> String {
     let ui = view.ui;
+    let site = view.site;
     let flash_html = flash_banner(view.flash);
-    let search_href = path(view.routes, "search", &[]).unwrap_or_else(|_| "/search".into());
-    let admin_href = path(view.routes, "admin", &[]).unwrap_or_else(|_| "/admin".into());
-    let body = format!(
-        r#"
-<div class="myfeed-shell">
-  <header class="myfeed-public-header d-flex flex-wrap align-items-start gap-3 mb-4 pb-3 border-bottom">
-    <div class="me-auto">
-      <h1 class="myfeed-brand">MyFeed</h1>
-      <p class="myfeed-tag">{tagline}</p>
-    </div>
-    <nav class="myfeed-nav d-flex align-items-center gap-3 pt-2">
-      {langs}
-      <a class="link-secondary" href="{search_href}">{nav_search}</a>
-      {admin_link}
-    </nav>
-  </header>
-  <main>
-    {flash_html}
-    <section class="card post-card mb-4">
+    let feed_href = path(view.routes, "feed", &[]).unwrap_or_else(|_| site.url("/"));
+    let search_href = path(view.routes, "search", &[]).unwrap_or_else(|_| site.url("/search"));
+    let admin_href = path(view.routes, "admin", &[]).unwrap_or_else(|_| site.url("/admin"));
+    let composer_section = if view.post_form_html.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<section class="card post-card mb-4">
       <div class="card-body p-4">
         <h2 class="h5 mb-2">{composer_title}</h2>
         <p class="text-secondary small mb-3">{composer_help}</p>
@@ -180,10 +239,35 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
           {post_form_html}
         </div>
       </div>
-    </section>
+    </section>"#,
+            composer_title = escape_html(&ui.t("composer_title")),
+            composer_help = composer_help(ui, view.admin),
+            composer_trigger = escape_html(&ui.t("composer_trigger")),
+            composer_placeholder = escape_attr(&ui.t("composer_placeholder")),
+            post_form_html = view.post_form_html,
+        )
+    };
+    let body = format!(
+        r#"
+<div class="myfeed-shell">
+  <header class="myfeed-public-header d-flex flex-wrap align-items-start gap-3 mb-4 pb-3 border-bottom">
+    <div class="me-auto">
+      <h1 class="myfeed-brand">{brand_html}</h1>
+      <p class="myfeed-tag">{tagline}</p>
+    </div>
+    <nav class="myfeed-nav d-flex flex-wrap align-items-center gap-3 pt-2">
+      {extra_nav}
+      {langs}
+      <a class="link-secondary" href="{search_href}">{nav_search}</a>
+      {admin_link}
+    </nav>
+  </header>
+  <main>
+    {flash_html}
+    {composer_section}
     <div id="feed-controller" data-loading="{loading}" data-error="{load_error}"
       data-blocked="{blocked}" data-missing="{missing}">
-      <a href="/" id="feed-new-posts" class="btn btn-primary mb-3" hidden>{new_posts}</a>
+      <a href="{feed_href}" id="feed-new-posts" class="btn btn-primary mb-3" hidden>{new_posts}</a>
       <p id="feed-status" role="status" aria-live="polite"></p>
       {feed_html}
     </div>
@@ -198,16 +282,14 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
 {about}
 {image_modal}
 "#,
-        tagline = public_tagline(ui),
+        brand_html = public_brand_html(site, &feed_href),
+        tagline = public_tagline(ui, site),
+        extra_nav = extra_nav_links(site),
         langs = locale_switcher(ui, view.routes),
+        feed_href = escape_attr(&feed_href),
         search_href = escape_attr(&search_href),
         admin_link = public_admin_link(ui, &admin_href, view.show_admin_link),
         nav_search = escape_html(&ui.t("nav_search")),
-        composer_title = escape_html(&ui.t("composer_title")),
-        composer_help = composer_help(ui, view.admin),
-        composer_trigger = escape_html(&ui.t("composer_trigger")),
-        composer_placeholder = escape_attr(&ui.t("composer_placeholder")),
-        post_form_html = view.post_form_html,
         footer = view.footer_html.map_or_else(
             || format!(
                 r##"<a href="#about-myfeed" class="text-secondary" data-bs-toggle="modal" data-bs-target="#about-myfeed">{}</a>
@@ -239,12 +321,13 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         },
         image_modal = image_modal(ui),
     );
-    document(
-        "MyFeed",
+    document_for_site(
+        &site.brand,
         &body,
         view.composer_open,
         ui.locale().language(),
         view.host,
+        site,
     )
 }
 
@@ -281,10 +364,11 @@ pub fn search_page(
     hits: &[SearchHitView<'_>],
     show_admin_link: bool,
     host: &str,
+    site: &SiteConfig,
 ) -> String {
-    let feed_href = path(routes, "feed", &[]).unwrap_or_else(|_| "/".into());
-    let search_href = path(routes, "search", &[]).unwrap_or_else(|_| "/search".into());
-    let admin_href = path(routes, "admin", &[]).unwrap_or_else(|_| "/admin".into());
+    let feed_href = path(routes, "feed", &[]).unwrap_or_else(|_| site.url("/"));
+    let search_href = path(routes, "search", &[]).unwrap_or_else(|_| site.url("/search"));
+    let admin_href = path(routes, "admin", &[]).unwrap_or_else(|_| site.url("/admin"));
     let results_html = if query.trim().is_empty() {
         format!(
             r#"<p class="text-secondary mb-0">{msg}</p>"#,
@@ -323,10 +407,11 @@ pub fn search_page(
 <div class="myfeed-shell">
   <header class="myfeed-public-header d-flex flex-wrap align-items-start gap-3 mb-4 pb-3 border-bottom">
     <div class="me-auto">
-      <h1 class="myfeed-brand">MyFeed</h1>
+      <h1 class="myfeed-brand">{brand_html}</h1>
       <p class="myfeed-tag">{tagline}</p>
     </div>
-    <nav class="myfeed-nav d-flex align-items-center gap-3 pt-2">
+    <nav class="myfeed-nav d-flex flex-wrap align-items-center gap-3 pt-2">
+      {extra_nav}
       {langs}
       <a class="link-secondary" href="{feed_href}">{nav_feed}</a>
       {admin_link}
@@ -354,7 +439,9 @@ pub fn search_page(
   </main>
 </div>
 "#,
-        tagline = public_tagline(ui),
+        brand_html = public_brand_html(site, &feed_href),
+        tagline = public_tagline(ui, site),
+        extra_nav = extra_nav_links(site),
         langs = locale_switcher(ui, routes),
         feed_href = escape_attr(&feed_href),
         admin_link = public_admin_link(ui, &admin_href, show_admin_link),
@@ -366,22 +453,24 @@ pub fn search_page(
         search_placeholder = escape_attr(&ui.t("search_placeholder")),
         search_submit = escape_html(&ui.t("search_submit")),
     );
-    document(
-        &format!("MyFeed · {}", ui.t("nav_search")),
+    document_for_site(
+        &format!("{} · {}", site.brand, ui.t("nav_search")),
         &body,
         false,
         ui.locale().language(),
         host,
+        site,
     )
 }
 
-pub fn feed_window(ui: &Ui<'_>, batch: &FeedBatch, cards: &str) -> String {
+pub fn feed_window(ui: &Ui<'_>, batch: &FeedBatch, cards: &str, base_path: &str) -> String {
     let newest = batch.posts.first().map_or(0, |post| post.id);
     let oldest = batch.posts.last().map_or(0, |post| post.id);
+    let feed_root = prefixed_url(base_path, "/");
     let link = |direction: &str, id: u64, available: bool, label: &str| {
         format!(
             r#"<a data-feed-load="{direction}" class="btn btn-outline-primary my-3"
-            href="/?{param}={id}&amp;ceiling={ceiling}" {hidden}>{label}</a>"#,
+            href="{feed_root}?{param}={id}&amp;ceiling={ceiling}" {hidden}>{label}</a>"#,
             param = if direction == "older" {
                 "before"
             } else {
@@ -499,22 +588,25 @@ pub fn post_card(
     like_form: &str,
     admin_actions: &str,
     preview: Option<&LinkPreview>,
+    base_path: &str,
 ) -> String {
     let embed = post
         .embed_url
         .as_deref()
         .and_then(|url| embed_html(url).or_else(|| article_html(url, preview)))
         .unwrap_or_default();
+    let img_url = prefixed_url(base_path, &format!("/posts/{}/image", post.id));
+    let post_url = prefixed_url(base_path, &format!("/posts/{}", post.id));
     let image = if post.has_image {
         format!(
-            r#"<div class="feed-image embed-media my-2"><a href="/posts/{id}/image" data-image-preview aria-label="{label}"><img class="img-fluid rounded" src="/posts/{id}/image" alt="posted image" loading="lazy" decoding="async" /></a></div>"#,
-            id = post.id,
+            r#"<div class="feed-image embed-media my-2"><a href="{img_url}" data-image-preview aria-label="{label}"><img class="img-fluid rounded" src="{img_url}" alt="posted image" loading="lazy" decoding="async" /></a></div>"#,
+            img_url = escape_attr(&img_url),
             label = escape_attr(&ui.t("image_view")),
         )
     } else {
         String::new()
     };
-    let comments_html = comment_window(ui, post.id, comments);
+    let comments_html = comment_window(ui, post.id, comments, base_path);
     let when = if post.created_at.is_empty() {
         String::new()
     } else {
@@ -525,7 +617,7 @@ pub fn post_card(
 <article class="card post-card" id="post-{id}">
   <div class="card-body p-4">
     <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-      <p class="text-secondary small mb-0"><a href="/posts/{id}">Post #{id}</a> · {category}{when}</p>
+      <p class="text-secondary small mb-0"><a href="{post_url}">Post #{id}</a> · {category}{when}</p>
       <div class="d-flex flex-wrap align-items-center gap-2">
         <span class="badge text-bg-light border" data-like-count>{likes}</span>
         {like_form}
@@ -552,7 +644,7 @@ pub fn post_card(
     )
 }
 
-pub fn comment_window(ui: &Ui<'_>, post_id: u64, batch: &CommentBatch) -> String {
+pub fn comment_window(ui: &Ui<'_>, post_id: u64, batch: &CommentBatch, base_path: &str) -> String {
     let mut html = String::from("<div data-comment-window>");
     for comment in &batch.comments {
         let _ = write!(
@@ -586,7 +678,11 @@ pub fn comment_window(ui: &Ui<'_>, post_id: u64, batch: &CommentBatch) -> String
         if available {
             let _ = write!(
                 html,
-                r#"<a data-comments-load href="/posts/{post_id}/comments?{parameter}={id}" class="btn btn-sm btn-outline-secondary me-2">{label}</a>"#,
+                r#"<a data-comments-load href="{comments_url}?{parameter}={id}" class="btn btn-sm btn-outline-secondary me-2">{label}</a>"#,
+                comments_url = escape_attr(&prefixed_url(
+                    base_path,
+                    &format!("/posts/{post_id}/comments")
+                )),
                 label = escape_html(&ui.t(label)),
             );
         }
@@ -595,11 +691,19 @@ pub fn comment_window(ui: &Ui<'_>, post_id: u64, batch: &CommentBatch) -> String
     html
 }
 
-pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool, host: &str) -> String {
+pub fn single_post_page(
+    ui: &Ui<'_>,
+    card: &str,
+    admin: bool,
+    host: &str,
+    site: &SiteConfig,
+) -> String {
+    let feed_href = site.url("/");
     let body = format!(
         r#"<main class="myfeed-shell" data-feed-labels data-loading="{loading}" data-error="{error}">
-        <nav class="mb-3"><a href="/">{feed}</a></nav>
+        <nav class="mb-3"><a href="{feed_href}">{feed}</a></nav>
         {card}</main>{modal}{image_modal}"#,
+        feed_href = escape_attr(&feed_href),
         feed = escape_html(&ui.t("nav_feed")),
         loading = escape_attr(&ui.t("feed_loading")),
         error = escape_attr(&ui.t("feed_error")),
@@ -610,7 +714,14 @@ pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool, host: &str) -> Str
         },
         image_modal = image_modal(ui),
     );
-    document("MyFeed", &body, false, ui.locale().language(), host)
+    document_for_site(
+        &site.brand,
+        &body,
+        false,
+        ui.locale().language(),
+        host,
+        site,
+    )
 }
 
 pub struct PendingComments<'a> {
@@ -710,7 +821,13 @@ pub fn admin_page_with_logout(
         pending_posts_title = escape_html(&ui.t("pending_posts_title")),
         categories_title = escape_html(&ui.t("categories_title")),
     );
-    admin_document(&ui.t("admin_title"), &body, false, ui.locale().language())
+    admin_document_with_base(
+        &ui.t("admin_title"),
+        &body,
+        false,
+        ui.locale().language(),
+        feed_href.trim_end_matches('/'),
+    )
 }
 
 pub fn pending_posts_panel(
@@ -804,7 +921,13 @@ pub fn admin_login_page(
         nav_feed = escape_html(&ui.t("nav_feed")),
         admin_login_help = escape_html(&ui.t("admin_login_help")),
     );
-    admin_document(&ui.t("admin_title"), &body, false, ui.locale().language())
+    admin_document_with_base(
+        &ui.t("admin_title"),
+        &body,
+        false,
+        ui.locale().language(),
+        feed_href.trim_end_matches('/'),
+    )
 }
 
 /// Edit an existing post (admin).
@@ -846,11 +969,12 @@ pub fn edit_post_page(
 </div>
 "#
     );
-    admin_document(
+    admin_document_with_base(
         &format!("Edit post #{post_id}"),
         &body,
         false,
         ui.locale().language(),
+        feed_href.trim_end_matches('/'),
     )
 }
 

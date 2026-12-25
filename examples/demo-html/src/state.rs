@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
+use serde::Deserialize;
 use serenade_http::{Request, Response, UrlMatcher};
 use serenade_notifier::NullTransport;
 use serenade_profiler::ProfileStore;
@@ -18,7 +19,160 @@ pub const ADMIN_COOKIE: &str = "myfeed_admin";
 pub const LOCALE_COOKIE: &str = "_locale";
 pub const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_IMAGE_DATA: usize = 1_398_200;
+pub const MAX_CONFIGURED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_BODY_CHARS: usize = 2000;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PostMode {
+    Open,
+    #[default]
+    Moderated,
+    AdminOnly,
+}
+
+impl PostMode {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "open" => Ok(Self::Open),
+            "moderated" | "" => Ok(Self::Moderated),
+            "admin_only" | "admin-only" | "adminonly" => Ok(Self::AdminOnly),
+            other => Err(format!(
+                "invalid MYFEED_POST_MODE '{other}' (expected open, moderated, or admin_only)"
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct NavLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SiteConfig {
+    pub base_path: String,
+    pub brand: String,
+    pub tagline: Option<String>,
+    pub home_url: Option<String>,
+    pub nav_links: Vec<NavLink>,
+    pub post_mode: PostMode,
+    pub max_image_bytes: usize,
+    pub max_image_data: usize,
+    pub analytics_enabled: bool,
+    pub seed_sample: bool,
+}
+
+impl Default for SiteConfig {
+    fn default() -> Self {
+        Self {
+            base_path: String::new(),
+            brand: "MyFeed".to_owned(),
+            tagline: None,
+            home_url: None,
+            nav_links: Vec::new(),
+            post_mode: PostMode::Moderated,
+            max_image_bytes: MAX_IMAGE_BYTES,
+            max_image_data: MAX_IMAGE_DATA,
+            analytics_enabled: true,
+            seed_sample: true,
+        }
+    }
+}
+
+impl SiteConfig {
+    #[must_use]
+    pub fn url(&self, path: &str) -> String {
+        prefixed_url(&self.base_path, path)
+    }
+
+    #[must_use]
+    pub fn cookie_path(&self) -> &str {
+        if self.base_path.is_empty() {
+            "/"
+        } else {
+            &self.base_path
+        }
+    }
+}
+
+pub fn normalize_base_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if !trimmed.starts_with('/') {
+        return Err("MYFEED_BASE_PATH must start with '/'".into());
+    }
+    if trimmed.contains("..")
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains("//")
+    {
+        return Err("MYFEED_BASE_PATH contains invalid characters".into());
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
+    {
+        return Err("MYFEED_BASE_PATH must contain only URL-safe path characters".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[must_use]
+pub fn prefixed_url(base_path: &str, path: &str) -> String {
+    if base_path.is_empty() {
+        return path.to_owned();
+    }
+    if path == base_path || path.starts_with(&format!("{base_path}/")) {
+        return path.to_owned();
+    }
+    if path == "/" {
+        return format!("{base_path}/");
+    }
+    if path.starts_with('/') {
+        format!("{base_path}{path}")
+    } else {
+        format!("{base_path}/{path}")
+    }
+}
+
+#[must_use]
+pub fn max_image_data_for(max_bytes: usize) -> usize {
+    (max_bytes.saturating_mul(4))
+        .div_ceil(3)
+        .saturating_add(1024)
+}
+
+pub fn parse_nav_links(raw: &str) -> Result<Vec<NavLink>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let links: Vec<NavLink> = serde_json::from_str(trimmed)
+        .map_err(|err| format!("invalid MYFEED_NAV_LINKS JSON: {err}"))?;
+    for link in &links {
+        let u = link.url.trim();
+        let safe = u.starts_with("https://")
+            || u.starts_with("http://")
+            || (u.starts_with('/') && !u.starts_with("//"));
+        if link.label.trim().is_empty() || !safe {
+            return Err(format!(
+                "invalid MYFEED_NAV_LINKS entry (label='{}', url='{}')",
+                link.label, link.url
+            ));
+        }
+    }
+    Ok(links)
+}
+
+pub fn is_safe_url(raw: &str) -> bool {
+    let u = raw.trim();
+    u.starts_with("https://")
+        || u.starts_with("http://")
+        || (u.starts_with('/') && !u.starts_with("//"))
+}
 
 pub struct AppState {
     pub store: FeedStore,
@@ -36,6 +190,7 @@ pub struct AppState {
     pub footer_html: Option<String>,
     pub show_admin_link: bool,
     pub favicon_file: Option<PathBuf>,
+    pub site: SiteConfig,
 }
 
 fn cookie_value(request: &Request, name: &str) -> Option<String> {
@@ -83,8 +238,9 @@ pub fn handle_locale_set(state: &AppState, request: &Request) -> Response {
         .cloned()
         .unwrap_or_else(|| state.negotiator.default_locale().clone());
     let cookie = format!(
-        "{LOCALE_COOKIE}={tag}; Path=/; SameSite=Lax; Max-Age=31536000",
-        tag = matched.as_str()
+        "{LOCALE_COOKIE}={tag}; Path={path}; SameSite=Lax; Max-Age=31536000",
+        tag = matched.as_str(),
+        path = state.site.cookie_path(),
     );
-    redirect_with_cookie("/", &cookie)
+    redirect_with_cookie(&state.site.url("/"), &cookie)
 }

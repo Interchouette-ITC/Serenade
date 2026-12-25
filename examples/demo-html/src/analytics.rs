@@ -322,7 +322,14 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       send_page_view: false,
     });
     sendEvent("page_view", { site_section: site_section });
-    if (/^\/posts\/\d+\/?$/.test(location.pathname)) {
+    var basePath = (document.body && document.body.getAttribute("data-base-path")) || "";
+    function stripBase(pathname) {
+      if (basePath && pathname.indexOf(basePath + "/") === 0) {
+        return pathname.slice(basePath.length);
+      }
+      return pathname;
+    }
+    if (/^\/posts\/\d+\/?$/.test(stripBase(location.pathname))) {
       sendEvent("post_open", { site_section: site_section });
     }
 
@@ -366,7 +373,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       } catch (error) {
         return;
       }
-      var localeMatch = url.pathname.match(/^\/locale\/(en|fr)\/?$/);
+      var localeMatch = stripBase(url.pathname).match(/^\/locale\/(en|fr|nl|ru)\/?$/);
       if (localeMatch && url.origin === location.origin) {
         sendEvent("locale_switch", {
           site_section: site_section,
@@ -404,7 +411,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       var action = form.getAttribute("action") || "";
       try {
         var actionUrl = new URL(action, location.href);
-        if (actionUrl.pathname.replace(/\/+$/, "") === "/search") {
+        if (stripBase(actionUrl.pathname).replace(/\/+$/, "") === "/search") {
           sendEvent("feed_search", { site_section: site_section });
         }
       } catch (error) {}

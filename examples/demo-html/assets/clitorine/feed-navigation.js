@@ -84,7 +84,8 @@ export function bindFeedNavigation(feed) {
         feed.status.textContent = feed.controller.dataset.error;
         feed.suspended = true;
         // Keep a normal navigation available if restoring the window fails.
-        feed.newerLink.href = "/?around=" + saved.id;
+        const basePath = (document.body && document.body.dataset.basePath) || "";
+        feed.newerLink.href = basePath + "/?around=" + saved.id;
         feed.newerLink.hidden = false;
         feed.newerLink.dataset.restore = saved.id;
       }

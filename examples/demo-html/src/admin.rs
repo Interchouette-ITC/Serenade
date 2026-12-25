@@ -53,8 +53,10 @@ pub fn handle_admin_login(state: &AppState, request: &Request) -> Result<Respons
                     ),
                 ));
             }
-            let cookie =
-                format!("{ADMIN_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+            let cookie = format!(
+                "{ADMIN_COOKIE}={token}; Path={path}; HttpOnly; SameSite=Lax; Max-Age=86400",
+                path = state.site.cookie_path()
+            );
             Ok(redirect_with_cookie(
                 &path(state.matcher.collection(), "admin", &[])?,
                 &cookie,
@@ -78,8 +80,11 @@ pub fn handle_admin_login(state: &AppState, request: &Request) -> Result<Respons
 pub fn handle_admin_logout(state: &AppState, request: &Request) -> Response {
     let mut form = Form::builder("admin-logout").build();
     let _ = form.handle_request(request, &state.csrf);
-    let cookie = format!("{ADMIN_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
-    redirect_with_cookie("/", &cookie)
+    let cookie = format!(
+        "{ADMIN_COOKIE}=; Path={path}; HttpOnly; SameSite=Lax; Max-Age=0",
+        path = state.site.cookie_path()
+    );
+    redirect_with_cookie(&state.site.url("/"), &cookie)
 }
 
 fn render_admin(

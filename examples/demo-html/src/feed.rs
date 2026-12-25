@@ -13,7 +13,7 @@ use crate::html::{
 };
 use crate::i18n::Ui;
 use crate::posts::route_post_id;
-use crate::state::{AppState, MAX_BODY_CHARS, is_admin, ui_for};
+use crate::state::{AppState, MAX_BODY_CHARS, PostMode, is_admin, ui_for};
 use crate::store::Post;
 
 #[derive(Default)]
@@ -120,6 +120,7 @@ fn render_card(
         &like_form,
         &admin_form,
         preview.as_ref(),
+        &state.site.base_path,
     ))
 }
 
@@ -154,7 +155,7 @@ pub fn feed_with_flash(
     for post in &batch.posts {
         cards.push_str(&render_card(state, request, &ui, post, None, None)?);
     }
-    let feed_html = feed_window(&ui, &batch, &cards);
+    let feed_html = feed_window(&ui, &batch, &cards, &state.site.base_path);
     if wants_ajax(request) {
         return Ok(html_response(200, feed_html)
             .with_header("cache-control", "no-store")
@@ -171,8 +172,18 @@ pub fn feed_with_flash(
             ),
         );
     }
-    let post_form = build_post_form(&state.csrf, state.matcher.collection(), &categories)?;
     let admin = is_admin(request, &state.admin_token);
+    let post_form = if state.site.post_mode == PostMode::AdminOnly && !admin {
+        String::new()
+    } else {
+        build_post_form(
+            &state.csrf,
+            state.matcher.collection(),
+            &categories,
+            &state.site.base_path,
+            state.site.max_image_bytes,
+        )?
+    };
     let missing_message = ui.t("feed_missing");
     let view_started = Instant::now();
     let host = crate::analytics::request_host(request);
@@ -193,6 +204,7 @@ pub fn feed_with_flash(
         footer_html: state.footer_html.as_deref(),
         show_admin_link: state.show_admin_link,
         host: &host,
+        site: &state.site,
     });
     if let Some(token) = request.attributes().get::<String>(PROFILER_TOKEN_ATTRIBUTE) {
         record_view(
@@ -243,14 +255,23 @@ pub fn handle_post_get(state: &AppState, request: &Request) -> Result<Response, 
             .store
             .comment_batch(id, before, after)
             .map_err(|err| store_error(&err))?;
-        return Ok(html_response(200, comment_window(&ui, id, &comments))
-            .with_header("cache-control", "no-store"));
+        return Ok(html_response(
+            200,
+            comment_window(&ui, id, &comments, &state.site.base_path),
+        )
+        .with_header("cache-control", "no-store"));
     }
     let card = render_card(state, request, &ui, &post, before, after)?;
     let host = crate::analytics::request_host(request);
     Ok(html_response(
         200,
-        single_post_page(&ui, &card, is_admin(request, &state.admin_token), &host),
+        single_post_page(
+            &ui,
+            &card,
+            is_admin(request, &state.admin_token),
+            &host,
+            &state.site,
+        ),
     )
     .with_header("cache-control", "no-store"))
 }
@@ -296,7 +317,7 @@ pub fn handle_comment_create(state: &AppState, request: &Request) -> Result<Resp
             )
         }
         _ if wants_ajax(request) => Err(HttpError::bad_request("Could not send comment.")),
-        _ => Ok(redirect("/")),
+        _ => Ok(redirect(&state.site.url("/"))),
     }
 }
 
@@ -310,7 +331,7 @@ pub fn handle_like(state: &AppState, request: &Request) -> Result<Response, Http
                 .with_header("content-type", "text/plain; charset=utf-8")
                 .with_body(b"bad csrf".to_vec()));
         }
-        return Ok(redirect("/"));
+        return Ok(redirect(&state.site.url("/")));
     }
     let likes = state
         .store
@@ -319,5 +340,5 @@ pub fn handle_like(state: &AppState, request: &Request) -> Result<Response, Http
     if wants_ajax(request) {
         return Ok(ajax_text(likes.to_string()));
     }
-    Ok(redirect(&format!("/posts/{post_id}")))
+    Ok(redirect(&state.site.url(&format!("/posts/{post_id}"))))
 }
