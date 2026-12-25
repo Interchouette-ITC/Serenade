@@ -1,9 +1,11 @@
 //! Public-page GA4 bootstrap and consent banner. Admin documents omit both.
 
-/// Consent banner shown until the visitor accepts or declines analytics cookies.
-pub const BANNER_HTML: &str = r#"<div class="consent-banner" role="dialog" aria-labelledby="consent-banner-title" aria-live="polite">
+use serenade_http::Request;
+
+const SERENADE_BANNER: &str = r#"<div class="consent-banner" role="dialog" aria-labelledby="consent-banner-title" aria-live="polite">
+  <img class="consent-banner__cat" src="/serenade-consent-cat.png" alt="" width="96" height="182" />
   <div class="consent-banner__copy">
-    <p id="consent-banner-title">This site uses analytics cookies to understand how Serenade is used.</p>
+    <p id="consent-banner-title">Analytics cookies show us how Serenade is cuddled. Want a bite?</p>
     <p class="consent-banner__error" hidden>This browser did not save the analytics cookie. Decline to continue without analytics, or allow cookies and try Accept again.</p>
   </div>
   <div class="consent-banner__actions">
@@ -12,6 +14,48 @@ pub const BANNER_HTML: &str = r#"<div class="consent-banner" role="dialog" aria-
   </div>
 </div>"#;
 
+const ITC_BANNER: &str = r#"<div class="consent-banner consent-banner--itc" role="dialog" aria-labelledby="consent-banner-title" aria-live="polite">
+  <img class="consent-banner__ferris" src="/Ferris-cookies.png" alt="" width="148" height="94" />
+  <div class="consent-banner__copy">
+    <p id="consent-banner-title" class="consent-banner__joke">Want a bite? Want a byte?</p>
+    <p>Ferris baked analytics cookies.</p>
+    <p class="consent-banner__error" hidden>This browser did not save the analytics cookie. Decline to continue without analytics, or allow cookies and try Accept again.</p>
+  </div>
+  <div class="consent-banner__actions">
+    <button type="button" class="consent-banner__decline">Decline</button>
+    <button type="button" class="consent-banner__accept">Accept</button>
+  </div>
+</div>"#;
+
+/// Hostname from the `Host` header, without a port.
+#[must_use]
+pub fn request_host(request: &Request) -> String {
+    normalize_host(request.headers().get("host").unwrap_or(""))
+}
+
+fn normalize_host(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let host = trimmed.strip_prefix('[').map_or_else(
+        || trimmed.split(':').next().unwrap_or(trimmed),
+        |rest| rest.split(']').next().unwrap_or(rest),
+    );
+    host.to_ascii_lowercase()
+}
+
+fn is_itc_host(host: &str) -> bool {
+    host == "interchouette.net" || host.ends_with(".interchouette.net")
+}
+
+/// Consent banner for the request host. Missing or unknown hosts keep the Serenade banner.
+#[must_use]
+pub fn banner_html(host: &str) -> &'static str {
+    if is_itc_host(&normalize_host(host)) {
+        ITC_BANNER
+    } else {
+        SERENADE_BANNER
+    }
+}
+
 /// Inline bootstrap loaded on public `MyFeed` documents.
 pub const HEAD_SCRIPT: &str = r#"<script>
   (function () {
@@ -19,32 +63,96 @@ pub const HEAD_SCRIPT: &str = r#"<script>
     if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".onrender.com")) {
       return;
     }
-    var analyticsHost =
+    var serenadeHost =
       host === "serenade.rs" || host.endsWith(".serenade.rs");
-    if (!analyticsHost) {
+    var itcHost =
+      host === "interchouette.net" || host.endsWith(".interchouette.net");
+    if (!serenadeHost && !itcHost) {
       return;
     }
     if (location.pathname.indexOf("/admin") === 0) {
       return;
     }
 
+    var measurementId = itcHost ? "G-TGZKWJK2D3" : "G-LX5NNQER1V";
+    var cookieRoot = itcHost ? "interchouette.net" : "serenade.rs";
+    var cookieDomain = "." + cookieRoot;
+
     function readConsent() {
       var parts = document.cookie.split(";");
+      var value = "";
       for (var i = 0; i !== parts.length; i++) {
         var part = parts[i].trim();
         if (part.indexOf("itc_consent=") === 0) {
-          return part.slice(12);
+          var candidate = part.slice(12);
+          if (candidate === "granted" || candidate === "denied") {
+            value = candidate;
+          }
         }
+      }
+      if (value) {
+        mirrorStored(value);
+        return value;
+      }
+      if (!itcHost) {
+        return "";
+      }
+      var fallback = storedChoice();
+      if (fallback && writeConsent(fallback)) {
+        return fallback;
       }
       return "";
     }
 
+    function storedChoice() {
+      try {
+        var stored = localStorage.getItem("ic.consent.v1");
+        if (stored === "accepted") {
+          return "granted";
+        }
+        if (stored === "rejected") {
+          return "denied";
+        }
+      } catch (error) {}
+      return "";
+    }
+
+    function mirrorStored(value) {
+      if (!itcHost) {
+        return;
+      }
+      try {
+        localStorage.setItem(
+          "ic.consent.v1",
+          value === "granted" ? "accepted" : "rejected",
+        );
+      } catch (error) {}
+    }
+
     function writeConsent(value) {
+      document.cookie = "itc_consent=; Path=/; Max-Age=0";
       document.cookie =
         "itc_consent=" +
         value +
-        "; Domain=.serenade.rs; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
-      return readConsent() === value;
+        "; Domain=" +
+        cookieDomain +
+        "; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
+      var parts = document.cookie.split(";");
+      var stored = "";
+      for (var i = 0; i !== parts.length; i++) {
+        var part = parts[i].trim();
+        if (part.indexOf("itc_consent=") === 0) {
+          var candidate = part.slice(12);
+          if (candidate === "granted" || candidate === "denied") {
+            stored = candidate;
+          }
+        }
+      }
+      if (stored === value) {
+        mirrorStored(value);
+        return true;
+      }
+      return false;
     }
 
     var pageConsent = "";
@@ -135,7 +243,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
     }
 
     function isSiteHost(hostname) {
-      return hostname === "serenade.rs" || hostname.endsWith(".serenade.rs");
+      return hostname === cookieRoot || hostname.endsWith("." + cookieRoot);
     }
 
     function hostIs(hostname, domain) {
@@ -199,7 +307,7 @@ pub const HEAD_SCRIPT: &str = r#"<script>
 
     var loader = document.createElement("script");
     loader.async = true;
-    loader.src = "https://www.googletagmanager.com/gtag/js?id=G-LX5NNQER1V";
+    loader.src = "https://www.googletagmanager.com/gtag/js?id=" + measurementId;
     document.head.appendChild(loader);
 
     gtag("js", new Date());
@@ -209,8 +317,8 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       "page_referrer",
       document.referrer ? analyticsLocation(document.referrer) : "",
     );
-    gtag("config", "G-LX5NNQER1V", {
-      cookie_domain: "serenade.rs",
+    gtag("config", measurementId, {
+      cookie_domain: cookieRoot,
       send_page_view: false,
     });
     sendEvent("page_view", { site_section: site_section });
@@ -228,9 +336,14 @@ pub const HEAD_SCRIPT: &str = r#"<script>
         return;
       }
       if (target.closest(".consent-banner__accept")) {
-        writeConsent("granted");
-        pageConsent = "granted";
-        applyConsent("granted");
+        if (writeConsent("granted")) {
+          pageConsent = "granted";
+          applyConsent("granted");
+        } else {
+          pageConsent = "";
+          gtag("consent", "update", { analytics_storage: "denied" });
+          setConsentSaveError(true);
+        }
         return;
       }
       if (target.closest(".consent-banner__decline")) {
@@ -303,5 +416,6 @@ pub const HEAD_SCRIPT: &str = r#"<script>
       }
     });
     window.addEventListener("focus", syncConsent);
+    window.addEventListener("pageshow", syncConsent);
   })();
 </script>"#;
