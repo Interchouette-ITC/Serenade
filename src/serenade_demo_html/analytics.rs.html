@@ -322,101 +322,108 @@
 <a href=#322 id=322 data-nosnippet>322</a>      send_page_view: false,
 <a href=#323 id=323 data-nosnippet>323</a>    });
 <a href=#324 id=324 data-nosnippet>324</a>    sendEvent("page_view", { site_section: site_section });
-<a href=#325 id=325 data-nosnippet>325</a>    if (/^\/posts\/\d+\/?$/.test(location.pathname)) {
-<a href=#326 id=326 data-nosnippet>326</a>      sendEvent("post_open", { site_section: site_section });
-<a href=#327 id=327 data-nosnippet>327</a>    }
-<a href=#328 id=328 data-nosnippet>328</a>
-<a href=#329 id=329 data-nosnippet>329</a>    document.addEventListener("myfeed:feed-page", function () {
-<a href=#330 id=330 data-nosnippet>330</a>      sendEvent("feed_page", { site_section: site_section });
-<a href=#331 id=331 data-nosnippet>331</a>    });
-<a href=#332 id=332 data-nosnippet>332</a>
-<a href=#333 id=333 data-nosnippet>333</a>    document.addEventListener("click", function (event) {
-<a href=#334 id=334 data-nosnippet>334</a>      var target = event.target;
-<a href=#335 id=335 data-nosnippet>335</a>      if (!target || !target.closest) {
-<a href=#336 id=336 data-nosnippet>336</a>        return;
-<a href=#337 id=337 data-nosnippet>337</a>      }
-<a href=#338 id=338 data-nosnippet>338</a>      if (target.closest(".consent-banner__accept")) {
-<a href=#339 id=339 data-nosnippet>339</a>        if (writeConsent("granted")) {
-<a href=#340 id=340 data-nosnippet>340</a>          pageConsent = "granted";
-<a href=#341 id=341 data-nosnippet>341</a>          applyConsent("granted");
-<a href=#342 id=342 data-nosnippet>342</a>        } else {
-<a href=#343 id=343 data-nosnippet>343</a>          pageConsent = "";
-<a href=#344 id=344 data-nosnippet>344</a>          gtag("consent", "update", { analytics_storage: "denied" });
-<a href=#345 id=345 data-nosnippet>345</a>          setConsentSaveError(true);
-<a href=#346 id=346 data-nosnippet>346</a>        }
-<a href=#347 id=347 data-nosnippet>347</a>        return;
-<a href=#348 id=348 data-nosnippet>348</a>      }
-<a href=#349 id=349 data-nosnippet>349</a>      if (target.closest(".consent-banner__decline")) {
-<a href=#350 id=350 data-nosnippet>350</a>        writeConsent("denied");
-<a href=#351 id=351 data-nosnippet>351</a>        pageConsent = "denied";
-<a href=#352 id=352 data-nosnippet>352</a>        applyConsent("denied");
-<a href=#353 id=353 data-nosnippet>353</a>        return;
-<a href=#354 id=354 data-nosnippet>354</a>      }
-<a href=#355 id=355 data-nosnippet>355</a>      var anchor = target.closest("a");
-<a href=#356 id=356 data-nosnippet>356</a>      if (!anchor) {
-<a href=#357 id=357 data-nosnippet>357</a>        return;
-<a href=#358 id=358 data-nosnippet>358</a>      }
-<a href=#359 id=359 data-nosnippet>359</a>      var href = anchor.getAttribute("href");
-<a href=#360 id=360 data-nosnippet>360</a>      if (!href) {
-<a href=#361 id=361 data-nosnippet>361</a>        return;
-<a href=#362 id=362 data-nosnippet>362</a>      }
-<a href=#363 id=363 data-nosnippet>363</a>      var url;
-<a href=#364 id=364 data-nosnippet>364</a>      try {
-<a href=#365 id=365 data-nosnippet>365</a>        url = new URL(href, location.href);
-<a href=#366 id=366 data-nosnippet>366</a>      } catch (error) {
-<a href=#367 id=367 data-nosnippet>367</a>        return;
-<a href=#368 id=368 data-nosnippet>368</a>      }
-<a href=#369 id=369 data-nosnippet>369</a>      var localeMatch = url.pathname.match(/^\/locale\/(en|fr)\/?$/);
-<a href=#370 id=370 data-nosnippet>370</a>      if (localeMatch &amp;&amp; url.origin === location.origin) {
-<a href=#371 id=371 data-nosnippet>371</a>        sendEvent("locale_switch", {
-<a href=#372 id=372 data-nosnippet>372</a>          site_section: site_section,
-<a href=#373 id=373 data-nosnippet>373</a>          locale: localeMatch[1],
-<a href=#374 id=374 data-nosnippet>374</a>        });
-<a href=#375 id=375 data-nosnippet>375</a>        return;
-<a href=#376 id=376 data-nosnippet>376</a>      }
-<a href=#377 id=377 data-nosnippet>377</a>      if (isSiteHost(url.hostname)) {
-<a href=#378 id=378 data-nosnippet>378</a>        if (url.hostname === host) {
-<a href=#379 id=379 data-nosnippet>379</a>          return;
-<a href=#380 id=380 data-nosnippet>380</a>        }
-<a href=#381 id=381 data-nosnippet>381</a>        var to_section = siteSection(url.hostname, url.pathname);
-<a href=#382 id=382 data-nosnippet>382</a>        if (to_section !== site_section) {
-<a href=#383 id=383 data-nosnippet>383</a>          sendEvent("section_nav_click", {
-<a href=#384 id=384 data-nosnippet>384</a>            site_section: site_section,
-<a href=#385 id=385 data-nosnippet>385</a>            to_section: to_section,
-<a href=#386 id=386 data-nosnippet>386</a>          });
+<a href=#325 id=325 data-nosnippet>325</a>    var basePath = document.documentElement.getAttribute("data-base-path") || "";
+<a href=#326 id=326 data-nosnippet>326</a>    function stripBase(pathname) {
+<a href=#327 id=327 data-nosnippet>327</a>      if (basePath &amp;&amp; pathname.indexOf(basePath + "/") === 0) {
+<a href=#328 id=328 data-nosnippet>328</a>        return pathname.slice(basePath.length);
+<a href=#329 id=329 data-nosnippet>329</a>      }
+<a href=#330 id=330 data-nosnippet>330</a>      return pathname;
+<a href=#331 id=331 data-nosnippet>331</a>    }
+<a href=#332 id=332 data-nosnippet>332</a>    if (/^\/posts\/\d+\/?$/.test(stripBase(location.pathname))) {
+<a href=#333 id=333 data-nosnippet>333</a>      sendEvent("post_open", { site_section: site_section });
+<a href=#334 id=334 data-nosnippet>334</a>    }
+<a href=#335 id=335 data-nosnippet>335</a>
+<a href=#336 id=336 data-nosnippet>336</a>    document.addEventListener("myfeed:feed-page", function () {
+<a href=#337 id=337 data-nosnippet>337</a>      sendEvent("feed_page", { site_section: site_section });
+<a href=#338 id=338 data-nosnippet>338</a>    });
+<a href=#339 id=339 data-nosnippet>339</a>
+<a href=#340 id=340 data-nosnippet>340</a>    document.addEventListener("click", function (event) {
+<a href=#341 id=341 data-nosnippet>341</a>      var target = event.target;
+<a href=#342 id=342 data-nosnippet>342</a>      if (!target || !target.closest) {
+<a href=#343 id=343 data-nosnippet>343</a>        return;
+<a href=#344 id=344 data-nosnippet>344</a>      }
+<a href=#345 id=345 data-nosnippet>345</a>      if (target.closest(".consent-banner__accept")) {
+<a href=#346 id=346 data-nosnippet>346</a>        if (writeConsent("granted")) {
+<a href=#347 id=347 data-nosnippet>347</a>          pageConsent = "granted";
+<a href=#348 id=348 data-nosnippet>348</a>          applyConsent("granted");
+<a href=#349 id=349 data-nosnippet>349</a>        } else {
+<a href=#350 id=350 data-nosnippet>350</a>          pageConsent = "";
+<a href=#351 id=351 data-nosnippet>351</a>          gtag("consent", "update", { analytics_storage: "denied" });
+<a href=#352 id=352 data-nosnippet>352</a>          setConsentSaveError(true);
+<a href=#353 id=353 data-nosnippet>353</a>        }
+<a href=#354 id=354 data-nosnippet>354</a>        return;
+<a href=#355 id=355 data-nosnippet>355</a>      }
+<a href=#356 id=356 data-nosnippet>356</a>      if (target.closest(".consent-banner__decline")) {
+<a href=#357 id=357 data-nosnippet>357</a>        writeConsent("denied");
+<a href=#358 id=358 data-nosnippet>358</a>        pageConsent = "denied";
+<a href=#359 id=359 data-nosnippet>359</a>        applyConsent("denied");
+<a href=#360 id=360 data-nosnippet>360</a>        return;
+<a href=#361 id=361 data-nosnippet>361</a>      }
+<a href=#362 id=362 data-nosnippet>362</a>      var anchor = target.closest("a");
+<a href=#363 id=363 data-nosnippet>363</a>      if (!anchor) {
+<a href=#364 id=364 data-nosnippet>364</a>        return;
+<a href=#365 id=365 data-nosnippet>365</a>      }
+<a href=#366 id=366 data-nosnippet>366</a>      var href = anchor.getAttribute("href");
+<a href=#367 id=367 data-nosnippet>367</a>      if (!href) {
+<a href=#368 id=368 data-nosnippet>368</a>        return;
+<a href=#369 id=369 data-nosnippet>369</a>      }
+<a href=#370 id=370 data-nosnippet>370</a>      var url;
+<a href=#371 id=371 data-nosnippet>371</a>      try {
+<a href=#372 id=372 data-nosnippet>372</a>        url = new URL(href, location.href);
+<a href=#373 id=373 data-nosnippet>373</a>      } catch (error) {
+<a href=#374 id=374 data-nosnippet>374</a>        return;
+<a href=#375 id=375 data-nosnippet>375</a>      }
+<a href=#376 id=376 data-nosnippet>376</a>      var localeMatch = stripBase(url.pathname).match(/^\/locale\/(en|fr|nl|ru|uk)\/?$/);
+<a href=#377 id=377 data-nosnippet>377</a>      if (localeMatch &amp;&amp; url.origin === location.origin) {
+<a href=#378 id=378 data-nosnippet>378</a>        sendEvent("locale_switch", {
+<a href=#379 id=379 data-nosnippet>379</a>          site_section: site_section,
+<a href=#380 id=380 data-nosnippet>380</a>          locale: localeMatch[1],
+<a href=#381 id=381 data-nosnippet>381</a>        });
+<a href=#382 id=382 data-nosnippet>382</a>        return;
+<a href=#383 id=383 data-nosnippet>383</a>      }
+<a href=#384 id=384 data-nosnippet>384</a>      if (isSiteHost(url.hostname)) {
+<a href=#385 id=385 data-nosnippet>385</a>        if (url.hostname === host) {
+<a href=#386 id=386 data-nosnippet>386</a>          return;
 <a href=#387 id=387 data-nosnippet>387</a>        }
-<a href=#388 id=388 data-nosnippet>388</a>        return;
-<a href=#389 id=389 data-nosnippet>389</a>      }
-<a href=#390 id=390 data-nosnippet>390</a>      var outbound = linkDomain(url.hostname);
-<a href=#391 id=391 data-nosnippet>391</a>      if (outbound) {
-<a href=#392 id=392 data-nosnippet>392</a>        sendEvent("outbound_click", {
-<a href=#393 id=393 data-nosnippet>393</a>          site_section: site_section,
-<a href=#394 id=394 data-nosnippet>394</a>          link_domain: outbound,
-<a href=#395 id=395 data-nosnippet>395</a>        });
+<a href=#388 id=388 data-nosnippet>388</a>        var to_section = siteSection(url.hostname, url.pathname);
+<a href=#389 id=389 data-nosnippet>389</a>        if (to_section !== site_section) {
+<a href=#390 id=390 data-nosnippet>390</a>          sendEvent("section_nav_click", {
+<a href=#391 id=391 data-nosnippet>391</a>            site_section: site_section,
+<a href=#392 id=392 data-nosnippet>392</a>            to_section: to_section,
+<a href=#393 id=393 data-nosnippet>393</a>          });
+<a href=#394 id=394 data-nosnippet>394</a>        }
+<a href=#395 id=395 data-nosnippet>395</a>        return;
 <a href=#396 id=396 data-nosnippet>396</a>      }
-<a href=#397 id=397 data-nosnippet>397</a>    });
-<a href=#398 id=398 data-nosnippet>398</a>
-<a href=#399 id=399 data-nosnippet>399</a>    document.addEventListener("submit", function (event) {
-<a href=#400 id=400 data-nosnippet>400</a>      var form = event.target;
-<a href=#401 id=401 data-nosnippet>401</a>      if (!form || !form.getAttribute) {
-<a href=#402 id=402 data-nosnippet>402</a>        return;
+<a href=#397 id=397 data-nosnippet>397</a>      var outbound = linkDomain(url.hostname);
+<a href=#398 id=398 data-nosnippet>398</a>      if (outbound) {
+<a href=#399 id=399 data-nosnippet>399</a>        sendEvent("outbound_click", {
+<a href=#400 id=400 data-nosnippet>400</a>          site_section: site_section,
+<a href=#401 id=401 data-nosnippet>401</a>          link_domain: outbound,
+<a href=#402 id=402 data-nosnippet>402</a>        });
 <a href=#403 id=403 data-nosnippet>403</a>      }
-<a href=#404 id=404 data-nosnippet>404</a>      var action = form.getAttribute("action") || "";
-<a href=#405 id=405 data-nosnippet>405</a>      try {
-<a href=#406 id=406 data-nosnippet>406</a>        var actionUrl = new URL(action, location.href);
-<a href=#407 id=407 data-nosnippet>407</a>        if (actionUrl.pathname.replace(/\/+$/, "") === "/search") {
-<a href=#408 id=408 data-nosnippet>408</a>          sendEvent("feed_search", { site_section: site_section });
-<a href=#409 id=409 data-nosnippet>409</a>        }
-<a href=#410 id=410 data-nosnippet>410</a>      } catch (error) {}
-<a href=#411 id=411 data-nosnippet>411</a>    });
-<a href=#412 id=412 data-nosnippet>412</a>
-<a href=#413 id=413 data-nosnippet>413</a>    document.addEventListener("visibilitychange", function () {
-<a href=#414 id=414 data-nosnippet>414</a>      if (document.visibilityState === "visible") {
-<a href=#415 id=415 data-nosnippet>415</a>        syncConsent();
-<a href=#416 id=416 data-nosnippet>416</a>      }
-<a href=#417 id=417 data-nosnippet>417</a>    });
-<a href=#418 id=418 data-nosnippet>418</a>    window.addEventListener("focus", syncConsent);
-<a href=#419 id=419 data-nosnippet>419</a>    window.addEventListener("pageshow", syncConsent);
-<a href=#420 id=420 data-nosnippet>420</a>  })();
-<a href=#421 id=421 data-nosnippet>421</a>&lt;/script&gt;"#</span>;
+<a href=#404 id=404 data-nosnippet>404</a>    });
+<a href=#405 id=405 data-nosnippet>405</a>
+<a href=#406 id=406 data-nosnippet>406</a>    document.addEventListener("submit", function (event) {
+<a href=#407 id=407 data-nosnippet>407</a>      var form = event.target;
+<a href=#408 id=408 data-nosnippet>408</a>      if (!form || !form.getAttribute) {
+<a href=#409 id=409 data-nosnippet>409</a>        return;
+<a href=#410 id=410 data-nosnippet>410</a>      }
+<a href=#411 id=411 data-nosnippet>411</a>      var action = form.getAttribute("action") || "";
+<a href=#412 id=412 data-nosnippet>412</a>      try {
+<a href=#413 id=413 data-nosnippet>413</a>        var actionUrl = new URL(action, location.href);
+<a href=#414 id=414 data-nosnippet>414</a>        if (stripBase(actionUrl.pathname).replace(/\/+$/, "") === "/search") {
+<a href=#415 id=415 data-nosnippet>415</a>          sendEvent("feed_search", { site_section: site_section });
+<a href=#416 id=416 data-nosnippet>416</a>        }
+<a href=#417 id=417 data-nosnippet>417</a>      } catch (error) {}
+<a href=#418 id=418 data-nosnippet>418</a>    });
+<a href=#419 id=419 data-nosnippet>419</a>
+<a href=#420 id=420 data-nosnippet>420</a>    document.addEventListener("visibilitychange", function () {
+<a href=#421 id=421 data-nosnippet>421</a>      if (document.visibilityState === "visible") {
+<a href=#422 id=422 data-nosnippet>422</a>        syncConsent();
+<a href=#423 id=423 data-nosnippet>423</a>      }
+<a href=#424 id=424 data-nosnippet>424</a>    });
+<a href=#425 id=425 data-nosnippet>425</a>    window.addEventListener("focus", syncConsent);
+<a href=#426 id=426 data-nosnippet>426</a>    window.addEventListener("pageshow", syncConsent);
+<a href=#427 id=427 data-nosnippet>427</a>  })();
+<a href=#428 id=428 data-nosnippet>428</a>&lt;/script&gt;"#</span>;
 </code></pre></div></section></main></body></html>
