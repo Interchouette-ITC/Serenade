@@ -110,6 +110,16 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         format!("{admin_path}/posts/{{id}}/delete"),
         Method::Post,
     ))?;
+    register_asset_routes(&mut collection)?;
+    collection.add(Route::with_method(
+        "locale_set",
+        "/locale/{code}",
+        Method::Get,
+    ))?;
+    Ok(collection)
+}
+
+fn register_asset_routes(collection: &mut RouteCollection) -> Result<(), HttpError> {
     collection.add(Route::with_method(
         "asset_css",
         "/assets/myfeed.css",
@@ -136,11 +146,16 @@ fn routes(admin_path: &str) -> Result<RouteCollection, HttpError> {
         Method::Get,
     ))?;
     collection.add(Route::with_method(
-        "locale_set",
-        "/locale/{code}",
+        "asset_consent_cat",
+        "/serenade-consent-cat.png",
         Method::Get,
     ))?;
-    Ok(collection)
+    collection.add(Route::with_method(
+        "asset_ferris_cookies",
+        "/Ferris-cookies.png",
+        Method::Get,
+    ))?;
+    Ok(())
 }
 
 fn register_pending_post_routes(
@@ -226,6 +241,14 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
             include_bytes!("../assets/favicon.png"),
         )),
         "asset_favicon_ico" => Ok(favicon_response(state)),
+        "asset_consent_cat" => Ok(asset_response(
+            "image/png",
+            include_bytes!("../assets/serenade-consent-cat.png"),
+        )),
+        "asset_ferris_cookies" => Ok(asset_response(
+            "image/png",
+            include_bytes!("../assets/Ferris-cookies.png"),
+        )),
         "locale_set" => Ok(handle_locale_set(state, request)),
         _ => {
             let ui = ui_for(state, request);
@@ -1561,5 +1584,24 @@ mod tests {
 
         seed_if_empty(&store);
         assert_eq!(store.posts().len(), 2);
+    }
+
+    #[test]
+    fn public_pages_include_analytics_and_admin_pages_omit_it() {
+        let state = state();
+        seed_if_empty(&state.store);
+        for path in ["/", "/search", "/posts/1"] {
+            let html = get(&state, path, "", false)
+                .unwrap_or_else(|_| panic!("{path}"))
+                .body_str()
+                .expect("public HTML")
+                .to_owned();
+            assert!(html.contains("G-LX5NNQER1V"), "{path}");
+            assert!(html.contains("consent-banner"), "{path}");
+        }
+        let admin = get(&state, "/admin", "", false).expect("admin login");
+        let html = admin.body_str().expect("admin HTML");
+        assert!(!html.contains("G-LX5NNQER1V"));
+        assert!(!html.contains("consent-banner"));
     }
 }

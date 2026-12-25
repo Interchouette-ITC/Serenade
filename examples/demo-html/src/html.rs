@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use serenade_http::RouteCollection;
 use serenade_view::{asset, escape_attr, escape_html, partial, path};
 
+use crate::analytics::{HEAD_SCRIPT, banner_html};
 use crate::embed::{article_html, embed_html};
 use crate::emoji::picker_html;
 use crate::i18n::Ui;
@@ -20,10 +21,29 @@ const QUILL_JS: &str = "https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js";
 
 /// Full HTML document with Bootstrap, Quill, and Clitorine.
 #[must_use]
-pub fn document(title: &str, body: &str, composer_open: bool, lang: &str) -> String {
+pub fn document(title: &str, body: &str, composer_open: bool, lang: &str, host: &str) -> String {
+    render_document(title, body, composer_open, lang, true, host)
+}
+
+/// Admin HTML document without analytics or the consent banner.
+#[must_use]
+pub fn admin_document(title: &str, body: &str, composer_open: bool, lang: &str) -> String {
+    render_document(title, body, composer_open, lang, false, "")
+}
+
+fn render_document(
+    title: &str,
+    body: &str,
+    composer_open: bool,
+    lang: &str,
+    analytics: bool,
+    host: &str,
+) -> String {
     let open_flag = if composer_open { "1" } else { "0" };
-    let css = asset("myfeed.css?v=10").unwrap_or_else(|_| "/assets/myfeed.css?v=10".into());
-    let js = asset("clitorine.js?v=9").unwrap_or_else(|_| "/assets/clitorine.js?v=9".into());
+    let css = asset("myfeed.css?v=13").unwrap_or_else(|_| "/assets/myfeed.css?v=13".into());
+    let js = asset("clitorine.js?v=10").unwrap_or_else(|_| "/assets/clitorine.js?v=10".into());
+    let analytics_head = if analytics { HEAD_SCRIPT } else { "" };
+    let analytics_banner = if analytics { banner_html(host) } else { "" };
     format!(
         r#"<!DOCTYPE html>
 <html lang="{lang}">
@@ -35,9 +55,11 @@ pub fn document(title: &str, body: &str, composer_open: bool, lang: &str) -> Str
 <link rel="stylesheet" href="{BOOTSTRAP_CSS}" />
 <link rel="stylesheet" href="{QUILL_CSS}" />
 <link rel="stylesheet" href="{css}" />
+{analytics_head}
 </head>
 <body class="myfeed" data-composer-open="{open_flag}">
 {body}
+{analytics_banner}
 <script src="{BOOTSTRAP_JS}"></script>
 <script src="{QUILL_JS}"></script>
 <script src="{js}"></script>
@@ -113,6 +135,8 @@ pub struct FeedView<'a> {
     pub routes: &'a RouteCollection,
     pub footer_html: Option<&'a str>,
     pub show_admin_link: bool,
+    /// Request `Host` used to pick the analytics profile.
+    pub host: &'a str,
 }
 
 fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
@@ -127,17 +151,7 @@ fn composer_help(ui: &Ui<'_>, admin: bool) -> String {
 #[must_use]
 pub fn feed_page(view: &FeedView<'_>) -> String {
     let ui = view.ui;
-    let flash_html = view.flash.map_or(String::new(), |(msg, is_err)| {
-        let class = if is_err {
-            "alert alert-danger"
-        } else {
-            "alert alert-success"
-        };
-        format!(
-            r#"<div class="{class}" role="alert">{msg}</div>"#,
-            msg = escape_html(msg)
-        )
-    });
+    let flash_html = flash_banner(view.flash);
     let search_href = path(view.routes, "search", &[]).unwrap_or_else(|_| "/search".into());
     let admin_href = path(view.routes, "admin", &[]).unwrap_or_else(|_| "/admin".into());
     let body = format!(
@@ -225,7 +239,27 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         },
         image_modal = image_modal(ui),
     );
-    document("MyFeed", &body, view.composer_open, ui.locale().language())
+    document(
+        "MyFeed",
+        &body,
+        view.composer_open,
+        ui.locale().language(),
+        view.host,
+    )
+}
+
+fn flash_banner(flash: Option<(&str, bool)>) -> String {
+    flash.map_or(String::new(), |(msg, is_err)| {
+        let class = if is_err {
+            "alert alert-danger"
+        } else {
+            "alert alert-success"
+        };
+        format!(
+            r#"<div class="{class}" role="alert">{msg}</div>"#,
+            msg = escape_html(msg)
+        )
+    })
 }
 
 /// One escaped search hit row (href + snippet already prepared by the caller).
@@ -246,6 +280,7 @@ pub fn search_page(
     query: &str,
     hits: &[SearchHitView<'_>],
     show_admin_link: bool,
+    host: &str,
 ) -> String {
     let feed_href = path(routes, "feed", &[]).unwrap_or_else(|_| "/".into());
     let search_href = path(routes, "search", &[]).unwrap_or_else(|_| "/search".into());
@@ -336,6 +371,7 @@ pub fn search_page(
         &body,
         false,
         ui.locale().language(),
+        host,
     )
 }
 
@@ -559,7 +595,7 @@ pub fn comment_window(ui: &Ui<'_>, post_id: u64, batch: &CommentBatch) -> String
     html
 }
 
-pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool) -> String {
+pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool, host: &str) -> String {
     let body = format!(
         r#"<main class="myfeed-shell" data-feed-labels data-loading="{loading}" data-error="{error}">
         <nav class="mb-3"><a href="/">{feed}</a></nav>
@@ -574,7 +610,7 @@ pub fn single_post_page(ui: &Ui<'_>, card: &str, admin: bool) -> String {
         },
         image_modal = image_modal(ui),
     );
-    document("MyFeed", &body, false, ui.locale().language())
+    document("MyFeed", &body, false, ui.locale().language(), host)
 }
 
 pub struct PendingComments<'a> {
@@ -674,7 +710,7 @@ pub fn admin_page_with_logout(
         pending_posts_title = escape_html(&ui.t("pending_posts_title")),
         categories_title = escape_html(&ui.t("categories_title")),
     );
-    document(&ui.t("admin_title"), &body, false, ui.locale().language())
+    admin_document(&ui.t("admin_title"), &body, false, ui.locale().language())
 }
 
 pub fn pending_posts_panel(
@@ -768,7 +804,7 @@ pub fn admin_login_page(
         nav_feed = escape_html(&ui.t("nav_feed")),
         admin_login_help = escape_html(&ui.t("admin_login_help")),
     );
-    document(&ui.t("admin_title"), &body, false, ui.locale().language())
+    admin_document(&ui.t("admin_title"), &body, false, ui.locale().language())
 }
 
 /// Edit an existing post (admin).
@@ -810,7 +846,7 @@ pub fn edit_post_page(
 </div>
 "#
     );
-    document(
+    admin_document(
         &format!("Edit post #{post_id}"),
         &body,
         false,
@@ -854,4 +890,88 @@ pub fn redirect_with_cookie(location: &str, cookie: &str) -> serenade_http::Resp
 #[must_use]
 pub fn emoji_picker() -> String {
     picker_html()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{admin_document, document};
+
+    #[test]
+    fn public_document_includes_ga4_consent_bootstrap() {
+        let html = document("MyFeed", "<main></main>", false, "en", "myfeed.serenade.rs");
+        for expected in [
+            "G-LX5NNQER1V",
+            "googletagmanager.com/gtag/js?id=",
+            "analytics_storage: \"denied\"",
+            "ad_storage: \"denied\"",
+            "ad_user_data: \"denied\"",
+            "ad_personalization: \"denied\"",
+            "wait_for_update: 500",
+            "itc_consent",
+            "Domain=",
+            "cookieRoot",
+            "send_page_view: false",
+            "host === \"serenade.rs\" || host.endsWith(\".serenade.rs\")",
+            "host === \"interchouette.net\" || host.endsWith(\".interchouette.net\")",
+            "page_view",
+            "post_open",
+            "feed_page",
+            "myfeed:feed-page",
+            "feed_search",
+            "locale_switch",
+            "url.origin === location.origin",
+            "page_location",
+            "page_referrer",
+            "consent-banner__accept",
+            "consent-banner__decline",
+            "consent-banner__error",
+            "consent-banner__cat",
+            "/serenade-consent-cat.png",
+            "pageConsent",
+            "Max-Age=0",
+            "pageshow",
+            "ic.consent.v1",
+            "mirrorStored",
+            "hostname.endsWith(\".\" + cookieRoot)",
+            "Analytics cookies show us how Serenade is cuddled. Want a bite?",
+        ] {
+            assert!(html.contains(expected), "missing {expected}");
+        }
+        assert!(!html.contains("GTM-"));
+        assert!(!html.contains("how Serenade is used"));
+        assert!(!html.contains("consent-banner--itc"));
+    }
+
+    #[test]
+    fn public_document_uses_interchouette_profile_for_itc_host() {
+        let html = document(
+            "MyFeed",
+            "<main></main>",
+            false,
+            "en",
+            "myfeed.interchouette.net",
+        );
+        for expected in [
+            "G-TGZKWJK2D3",
+            "consent-banner--itc",
+            "/Ferris-cookies.png",
+            "Want a bite? Want a byte?",
+            "Ferris baked analytics cookies.</p>\n    <p class=\"consent-banner__error\" hidden>",
+            "interchouette.net",
+            "ic.consent.v1",
+        ] {
+            assert!(html.contains(expected), "missing {expected}");
+        }
+        assert!(!html.contains("consent-banner__cat"));
+        assert!(!html.contains("how Serenade is cuddled"));
+    }
+
+    #[test]
+    fn admin_document_omits_analytics_and_banner() {
+        let html = admin_document("Admin", "<main></main>", false, "en");
+        assert!(!html.contains("G-LX5NNQER1V"));
+        assert!(!html.contains("G-TGZKWJK2D3"));
+        assert!(!html.contains("consent-banner"));
+        assert!(!html.contains("itc_consent"));
+    }
 }

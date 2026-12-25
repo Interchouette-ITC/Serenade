@@ -175,6 +175,7 @@ pub fn feed_with_flash(
     let admin = is_admin(request, &state.admin_token);
     let missing_message = ui.t("feed_missing");
     let view_started = Instant::now();
+    let host = crate::analytics::request_host(request);
     let body = feed_page(&FeedView {
         ui: &ui,
         feed_html: &feed_html,
@@ -191,6 +192,7 @@ pub fn feed_with_flash(
         routes: state.matcher.collection(),
         footer_html: state.footer_html.as_deref(),
         show_admin_link: state.show_admin_link,
+        host: &host,
     });
     if let Some(token) = request.attributes().get::<String>(PROFILER_TOKEN_ATTRIBUTE) {
         record_view(
@@ -245,9 +247,10 @@ pub fn handle_post_get(state: &AppState, request: &Request) -> Result<Response, 
             .with_header("cache-control", "no-store"));
     }
     let card = render_card(state, request, &ui, &post, before, after)?;
+    let host = crate::analytics::request_host(request);
     Ok(html_response(
         200,
-        single_post_page(&ui, &card, is_admin(request, &state.admin_token)),
+        single_post_page(&ui, &card, is_admin(request, &state.admin_token), &host),
     )
     .with_header("cache-control", "no-store"))
 }
