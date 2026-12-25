@@ -28,3 +28,9 @@ pub enum MailerError {
         message: String,
     },
 }
+
+impl From<std::convert::Infallible> for MailerError {
+    fn from(infallible: std::convert::Infallible) -> Self {
+        match infallible {}
+    }
+}

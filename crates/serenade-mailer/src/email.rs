@@ -29,9 +29,9 @@ impl Email {
     /// Returns [`MailerError`] when `address` is invalid.
     pub fn from(
         mut self,
-        address: impl TryInto<Address, Error = MailerError>,
+        address: impl TryInto<Address, Error: Into<MailerError>>,
     ) -> Result<Self, MailerError> {
-        self.from.push(address.try_into()?);
+        self.from.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -42,9 +42,9 @@ impl Email {
     /// Returns [`MailerError`] when `address` is invalid.
     pub fn to(
         mut self,
-        address: impl TryInto<Address, Error = MailerError>,
+        address: impl TryInto<Address, Error: Into<MailerError>>,
     ) -> Result<Self, MailerError> {
-        self.to.push(address.try_into()?);
+        self.to.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -55,9 +55,9 @@ impl Email {
     /// Returns [`MailerError`] when `address` is invalid.
     pub fn cc(
         mut self,
-        address: impl TryInto<Address, Error = MailerError>,
+        address: impl TryInto<Address, Error: Into<MailerError>>,
     ) -> Result<Self, MailerError> {
-        self.cc.push(address.try_into()?);
+        self.cc.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -68,9 +68,9 @@ impl Email {
     /// Returns [`MailerError`] when `address` is invalid.
     pub fn bcc(
         mut self,
-        address: impl TryInto<Address, Error = MailerError>,
+        address: impl TryInto<Address, Error: Into<MailerError>>,
     ) -> Result<Self, MailerError> {
-        self.bcc.push(address.try_into()?);
+        self.bcc.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -81,9 +81,9 @@ impl Email {
     /// Returns [`MailerError`] when `address` is invalid.
     pub fn reply_to(
         mut self,
-        address: impl TryInto<Address, Error = MailerError>,
+        address: impl TryInto<Address, Error: Into<MailerError>>,
     ) -> Result<Self, MailerError> {
-        self.reply_to.push(address.try_into()?);
+        self.reply_to.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -201,5 +201,31 @@ impl Email {
     #[must_use]
     pub fn attachments(&self) -> &[Attachment] {
         &self.attachments
+    }
+}
+
+#[cfg(test)]
+mod address_value_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_owned_address_and_str() {
+        let sender = Address::new("sender@example.com").unwrap();
+        let recipient = Address::new("recipient@example.com").unwrap();
+        let email = Email::new()
+            .from(sender)
+            .unwrap()
+            .to(recipient)
+            .unwrap()
+            .cc("cc@example.com")
+            .unwrap()
+            .bcc("bcc@example.com")
+            .unwrap()
+            .reply_to(Address::new("reply@example.com").unwrap())
+            .unwrap()
+            .subject("Test")
+            .text("Body");
+        assert_eq!(email.from_addresses().len(), 1);
+        assert_eq!(email.to_addresses().len(), 1);
     }
 }
