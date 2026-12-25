@@ -16,10 +16,12 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub const DEFAULT_CSRF: &str = "myfeed-dev-csrf-secret-change-me!!";
 pub const DEFAULT_ADMIN: &str = "myfeed-dev-admin";
 pub const ADMIN_COOKIE: &str = "myfeed_admin";
-/// Admin cookie used under a non-empty base path. A distinct name keeps a legacy
-/// root-path `myfeed_admin` cookie (set with `Path=/` before base paths existed)
-/// from authenticating requests under the mount, where logout cannot clear it.
-pub const ADMIN_COOKIE_MOUNTED: &str = "myfeed_admin_mounted";
+/// Prefix of the admin cookie used under a non-empty base path. A distinct name
+/// keeps a legacy root-path admin cookie (set with Path=/ before base paths
+/// existed) from authenticating requests under the mount, where logout cannot
+/// clear it. The encoded base path is appended so mounts on one origin,
+/// including nested ones, do not share an admin session.
+pub const ADMIN_COOKIE_MOUNTED_PREFIX: &str = "myfeed_admin_mounted";
 pub const LOCALE_COOKIE: &str = "_locale";
 pub const MAX_IMAGE_BYTES: usize = 1024 * 1024;
 pub const MAX_IMAGE_DATA: usize = 1_398_200;
@@ -100,13 +102,26 @@ impl SiteConfig {
     }
 
     /// Admin session cookie name for this mount.
+    ///
+    /// The root keeps the original admin cookie name. A mounted site uses
+    /// the mounted prefix plus its base path, with every byte outside ASCII
+    /// letters and digits written as an underscore and two hex digits, so
+    /// each base path maps to its own cookie name.
     #[must_use]
-    pub const fn admin_cookie_name(&self) -> &'static str {
+    pub fn admin_cookie_name(&self) -> String {
         if self.base_path.is_empty() {
-            ADMIN_COOKIE
-        } else {
-            ADMIN_COOKIE_MOUNTED
+            return ADMIN_COOKIE.to_owned();
         }
+        let mut name = String::from(ADMIN_COOKIE_MOUNTED_PREFIX);
+        for byte in self.base_path.bytes() {
+            if byte.is_ascii_alphanumeric() {
+                name.push(char::from(byte));
+            } else {
+                use std::fmt::Write as _;
+                let _ = write!(name, "_{byte:02x}");
+            }
+        }
+        name
     }
 }
 

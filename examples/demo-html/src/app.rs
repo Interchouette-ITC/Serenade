@@ -18,6 +18,7 @@ use serenade_profiler::{
 use serenade_search::MemorySearchAdapter;
 use serenade_security::HmacCsrfTokenManager;
 use serenade_translation::{Locale, LocaleNegotiator, Translator};
+use serenade_view::escape_attr;
 use tracing_subscriber::prelude::*;
 
 use crate::admin::{
@@ -239,6 +240,23 @@ fn admin_path(value: &str) -> Result<String, String> {
     Ok(format!("/{segment}"))
 }
 
+/// The profiler index links "Back to app" to the host root; under a base path,
+/// point that link at the mounted application root instead.
+fn point_profiler_back_link_to_mount(response: Response, app_root: &str) -> Response {
+    if app_root == "/" {
+        return response;
+    }
+    let Ok(html) = std::str::from_utf8(response.body()) else {
+        return response;
+    };
+    let fixed = html.replacen(
+        "<a href=\"/\">Back to app</a>",
+        &format!("<a href=\"{}\">Back to app</a>", escape_attr(app_root)),
+        1,
+    );
+    response.with_body(fixed.into_bytes())
+}
+
 async fn handle(state: &AppState, request: &mut Request) -> Result<Response, HttpError> {
     if !state.site.base_path.is_empty() && request.path() == state.site.base_path {
         let target = request.query().filter(|q| !q.is_empty()).map_or_else(
@@ -249,7 +267,10 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
     }
     let profiler_path = state.site.url("/_profiler");
     if let Some(response) = try_handle_profiler(&state.profiler, &profiler_path, request) {
-        return Ok(response);
+        return Ok(point_profiler_back_link_to_mount(
+            response,
+            &state.site.url("/"),
+        ));
     }
     state.matcher.apply(request)?;
     let _locale = state.negotiator.apply(request);
@@ -316,7 +337,11 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
                     routes: state.matcher.collection(),
                     request,
                     ui: &ui,
-                    is_admin: is_admin(request, &state.admin_token, state.site.admin_cookie_name()),
+                    is_admin: is_admin(
+                        request,
+                        &state.admin_token,
+                        &state.site.admin_cookie_name(),
+                    ),
                 },
                 build_login_form,
             )?
@@ -1979,7 +2004,7 @@ mod tests {
         let cookie = login.headers().get("set-cookie").unwrap().to_owned();
         assert!(
             cookie.starts_with(&format!(
-                "myfeed_admin_mounted={DEFAULT_ADMIN}; Path=/wall;"
+                "myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}; Path=/wall;"
             )),
             "{cookie}"
         );
@@ -1992,20 +2017,25 @@ mod tests {
             "legacy root cookie must not authenticate under a base path"
         );
 
-        let mut current = Request::new(Method::Get, "/wall/secret-wall")
-            .with_header("cookie", format!("myfeed_admin_mounted={DEFAULT_ADMIN}"));
+        let mut current = Request::new(Method::Get, "/wall/secret-wall").with_header(
+            "cookie",
+            format!("myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}"),
+        );
         let current_page = handle(&s, &mut current).expect("mounted cookie request");
         assert!(!current_page.body_str().unwrap().contains("Admin token"));
 
         let logout_token = s.csrf.get_token("admin-logout").unwrap();
         let mut logout_req = Request::new(Method::Post, "/wall/secret-wall/logout")
             .with_header("content-type", "application/x-www-form-urlencoded")
-            .with_header("cookie", format!("myfeed_admin_mounted={DEFAULT_ADMIN}"))
+            .with_header(
+                "cookie",
+                format!("myfeed_admin_mounted_2fwall={DEFAULT_ADMIN}"),
+            )
             .with_body(format!("_token={}", logout_token.value()).into_bytes());
         let logout = handle(&s, &mut logout_req).expect("logout");
         let cleared = logout.headers().get("set-cookie").unwrap();
         assert!(
-            cleared.starts_with("myfeed_admin_mounted=; Path=/wall;")
+            cleared.starts_with("myfeed_admin_mounted_2fwall=; Path=/wall;")
                 && cleared.contains("Max-Age=0"),
             "{cleared}"
         );
@@ -2110,6 +2140,71 @@ mod tests {
         );
         let post = s.store.get_post(2).unwrap();
         assert!(post.body.contains("edited"), "{}", post.body);
+    }
+
+    #[test]
+    fn profiler_back_link_points_to_the_mounted_root() {
+        let root = state();
+        let page = get(&root, "/_profiler", "", false).expect("root profiler");
+        assert!(
+            page.body_str()
+                .unwrap()
+                .contains("<a href=\"/\">Back to app</a>"),
+            "root profiler keeps the host root link"
+        );
+
+        let mounted = mounted_state("/wall", "/admin");
+        let page = get(&mounted, "/wall/_profiler", "", false).expect("mounted profiler");
+        let html = page.body_str().unwrap();
+        assert!(html.contains("<a href=\"/wall/\">Back to app</a>"),);
+        assert!(!html.contains("<a href=\"/\">Back to app</a>"), "{html}");
+    }
+
+    #[test]
+    fn stored_image_over_a_lowered_limit_is_still_served() {
+        let mut s = state();
+        seed_if_empty(&s.store);
+        let stored = s.store.image_data(2).unwrap().expect("seed image");
+        let before = get(&s, "/posts/2/image", "", false).expect("image before");
+        assert_eq!(before.status(), 200);
+        let before_body = before.body().to_vec();
+        assert!(!before_body.is_empty(), "stored image body");
+
+        s.site.max_image_bytes = 1;
+        s.site.max_image_data = max_image_data_for(1);
+        assert!(stored.len() > s.site.max_image_data);
+        let after = get(&s, "/posts/2/image", "", false).expect("image after lowered limit");
+        assert_eq!(after.status(), 200);
+        assert_eq!(after.body(), before_body.as_slice());
+    }
+
+    #[test]
+    fn mounted_admin_cookie_names_differ_per_base_path() {
+        let name = |base: &str| mounted_state(base, "/admin").site.admin_cookie_name();
+        assert_eq!(state().site.admin_cookie_name(), "myfeed_admin");
+        assert_eq!(name("/wall"), "myfeed_admin_mounted_2fwall");
+        let names = [
+            name("/wall"),
+            name("/wall/inner"),
+            name("/wall_inner"),
+            name("/wall-inner"),
+            name("/other"),
+        ];
+        let unique: std::collections::HashSet<&String> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+
+        // A sibling mount's session cookie does not authenticate here.
+        let s = mounted_state("/wall", "/secret-wall");
+        let sibling = name("/wall/inner");
+        let mut request = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("{sibling}={DEFAULT_ADMIN}"));
+        let page = handle(&s, &mut request).expect("sibling cookie request");
+        assert!(page.body_str().unwrap().contains("Admin token"));
+        let own = s.site.admin_cookie_name();
+        let mut request = Request::new(Method::Get, "/wall/secret-wall")
+            .with_header("cookie", format!("{own}={DEFAULT_ADMIN}"));
+        let page = handle(&s, &mut request).expect("own cookie request");
+        assert!(!page.body_str().unwrap().contains("Admin token"));
     }
 
     #[test]

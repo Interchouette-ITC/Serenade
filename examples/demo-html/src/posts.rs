@@ -18,35 +18,25 @@ use std::hash::{Hash, Hasher};
 pub fn handle_post_image(state: &AppState, request: &Request) -> Result<Response, HttpError> {
     let id = route_post_id(request)?;
     let data = state.store.image_data(id);
-    image_response(
-        request,
-        data,
-        state.site.max_image_bytes,
-        state.site.max_image_data,
-    )
+    image_response(request, data)
 }
 
 pub fn handle_pending_post_image(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         return Err(HttpError::not_found("image missing"));
     }
     let id = route_post_id(request)?;
-    image_response(
-        request,
-        state.store.pending_image_data(id),
-        state.site.max_image_bytes,
-        state.site.max_image_data,
-    )
+    image_response(request, state.store.pending_image_data(id))
 }
 
+/// Serves a stored image. The configured size limit applies only to new uploads,
+/// so images stored before a limit reduction stay viewable.
 fn image_response(
     request: &Request,
     data: rusqlite::Result<Option<String>>,
-    max_bytes: usize,
-    max_data: usize,
 ) -> Result<Response, HttpError> {
     let data = data
         .map_err(|err| {
@@ -54,7 +44,7 @@ fn image_response(
             HttpError::failed("Could not load image.")
         })?
         .ok_or_else(|| HttpError::not_found("image missing"))?;
-    let (mime, bytes) = decode_image(&data, max_bytes, max_data)?;
+    let (mime, bytes) = decode_image(&data, usize::MAX, usize::MAX)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hash);
     mime.hash(&mut hash);
@@ -239,7 +229,7 @@ pub async fn handle_post_create(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    let admin = is_admin(request, &state.admin_token, state.site.admin_cookie_name());
+    let admin = is_admin(request, &state.admin_token, &state.site.admin_cookie_name());
     if state.site.post_mode == PostMode::AdminOnly && !admin {
         return Err(HttpError::status(
             403,
@@ -296,7 +286,7 @@ pub fn route_post_id(request: &Request) -> Result<u64, HttpError> {
 }
 
 pub fn handle_post_edit_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -337,7 +327,7 @@ pub async fn handle_post_edit_post(
     state: &AppState,
     request: &Request,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,
@@ -403,7 +393,7 @@ pub async fn handle_post_edit_post(
 }
 
 pub fn handle_post_delete(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,

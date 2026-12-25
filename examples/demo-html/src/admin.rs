@@ -19,7 +19,7 @@ use crate::search::index_upsert;
 use crate::state::{AppState, is_admin, ui_for};
 
 pub fn handle_admin_get(state: &AppState, request: &Request) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             200,
@@ -193,7 +193,7 @@ pub fn handle_post_moderation(
     request: &Request,
     approve: bool,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         return Err(HttpError::status(401, "Sign in first."));
     }
     let id = route_post_id(request)?;
@@ -242,7 +242,7 @@ pub fn handle_admin_moderation(
     request: &Request,
     approve: bool,
 ) -> Result<Response, HttpError> {
-    if !is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    if !is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         let login = build_login_form(&state.csrf, state.matcher.collection())?;
         return Ok(html_response(
             401,

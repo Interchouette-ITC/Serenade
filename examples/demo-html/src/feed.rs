@@ -100,7 +100,7 @@ fn render_card(
         .map_err(|err| store_error(&err))?;
     let comment_form = build_comment_form(&state.csrf, state.matcher.collection(), post.id)?;
     let like_form = build_like_form(&state.csrf, state.matcher.collection(), post.id)?;
-    let admin_form = if is_admin(request, &state.admin_token, state.site.admin_cookie_name()) {
+    let admin_form = if is_admin(request, &state.admin_token, &state.site.admin_cookie_name()) {
         build_admin_post_actions(&state.csrf, state.matcher.collection(), post.id)?
     } else {
         String::new()
@@ -174,7 +174,7 @@ pub fn feed_with_flash(
             ),
         );
     }
-    let admin = is_admin(request, &state.admin_token, state.site.admin_cookie_name());
+    let admin = is_admin(request, &state.admin_token, &state.site.admin_cookie_name());
     let post_form = if state.site.post_mode == PostMode::AdminOnly && !admin {
         String::new()
     } else {
@@ -270,7 +270,7 @@ pub fn handle_post_get(state: &AppState, request: &Request) -> Result<Response, 
         single_post_page(
             &ui,
             &card,
-            is_admin(request, &state.admin_token, state.site.admin_cookie_name()),
+            is_admin(request, &state.admin_token, &state.site.admin_cookie_name()),
             &host,
             &state.site,
         ),
