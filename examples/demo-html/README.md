@@ -90,14 +90,58 @@ See [`docs-dev/PERF.md`](../../docs-dev/PERF.md) and [hotpath.rs](https://hotpat
 | `MYFEED_DB`          | `.myfeed.sqlite`   | SQLite file (posts survive restarts) |
 | `MYFEED_THEME_CSS`   | (unset)            | Optional CSS file appended to MyFeed |
 | `MYFEED_THEME_PRELOAD_IMAGE` | `header.webp` if present | Override the theme image preloaded on public headers |
-| `MYFEED_FOOTER_FILE` | (unset)            | Optional trusted HTML file for the feed footer |
+| `MYFEED_FOOTER_FILE` | (unset)            | Optional trusted HTML file for the footer of every public page (feed, search, single post) |
+| `MYFEED_HEAD_FILE`   | `head.html` next to `MYFEED_THEME_CSS` if present | Optional trusted HTML appended to `<head>` on public pages |
+| `MYFEED_PUBLIC_URL`  | (unset: request `Host`, scheme from `X-Forwarded-Proto`) | Absolute public origin used for canonical and Open Graph URLs, e.g. `https://feed.example` |
+| `MYFEED_DESCRIPTION` | tagline            | Default meta description for pages without their own text |
+| `MYFEED_BRAND_PRIMARY` | (unset)          | Optional first part of a two-link site title, e.g. `Example Owner` |
+| `MYFEED_BRAND_PRIMARY_URL` | `MYFEED_HOME_URL` | Link of the first title part |
+| `MYFEED_BRAND_SECONDARY` | (unset)        | Optional second part of a two-link site title, linking to the feed root, e.g. `Wall` |
+| `MYFEED_MAX_IMAGE_BYTES` | `5242880` (5 MiB) | Maximum size of a newly uploaded image, from 1 byte to 20 MiB |
+| `MYFEED_MAX_SERVED_IMAGE_BYTES` | `20971520` (20 MiB) | Largest stored image served by the image routes; larger stored images get HTTP 413 |
+
+### Footer, head metadata and split title
+
+The footer (`MYFEED_FOOTER_FILE`, or the default About footer) is rendered on
+every public page: the feed, the search page and single post pages. Admin pages
+are unchanged.
+
+Public pages get default `<head>` metadata: a meta description, a canonical
+link, and Open Graph tags (`og:type`, `og:site_name`, `og:title`,
+`og:description`, `og:url`, and `og:image`). A single post page uses an excerpt
+of the post text in its `<title>` (`excerpt · site name`) and description, and
+uses the post image as `og:image` when the post has one; other pages use the
+theme preload image when one is configured. Canonical and Open Graph URLs are
+absolute: set `MYFEED_PUBLIC_URL` to the public origin, otherwise they are built
+from the request `Host` header (and `X-Forwarded-Proto` behind a proxy). To add
+your own tags, put trusted HTML in `MYFEED_HEAD_FILE`, or in a `head.html` file
+next to the theme stylesheet; it is appended after the generated tags.
+
+By default the site title is one link (`MYFEED_BRAND`, linking to
+`MYFEED_HOME_URL` or the feed root). Set both `MYFEED_BRAND_PRIMARY` and
+`MYFEED_BRAND_SECONDARY` to split it into two links: the first part links to
+`MYFEED_BRAND_PRIMARY_URL` (or `MYFEED_HOME_URL`), for example an external main
+site, and the second part links to the feed root. Setting only one of the two
+parts is a startup error.
+
+### Image size limits
+
+New uploads are limited to 5 MiB by default (`MYFEED_MAX_IMAGE_BYTES`, up to
+20 MiB). Phone photos are often larger than 1 MiB, so the previous 1 MiB default
+rejected many ordinary images. Stored images are served with `Content-Length`,
+an `ETag`, and `Cache-Control: public, max-age=300, must-revalidate`, so browsers
+can reuse them briefly and revalidate afterwards. The serving cap
+(`MYFEED_MAX_SERVED_IMAGE_BYTES`) defaults to 20 MiB, the highest upload limit
+that can be configured, so images uploaded under any allowed limit, or stored
+before a limit was lowered, stay viewable. A stored image above the cap is not
+decoded or sent; the image route answers HTTP 413.
 
 ## What you get
 
 - Wider public wall with purple Bootstrap theme
 - Composer opens from the top input (Bootstrap collapse)
 - Quill WYSIWYG (bold / lists / links) + emoji toolbar icon
-- Optional image upload (up to 1 MiB) / YouTube / SoundCloud / `.mp4` / image URL
+- Optional image upload (up to 5 MiB by default, configurable) / YouTube / SoundCloud / `.mp4` / image URL
 - SoundCloud tracks and playlists embed a player; profiles and other pages use link previews.
 - Public likes; visitor posts and comments are pending until approved
 - `/admin` cookie login, moderation queue

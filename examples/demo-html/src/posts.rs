@@ -11,14 +11,14 @@ use crate::html::{admin_login_page, edit_post_page, html_response, redirect};
 use crate::preview;
 use crate::sanitize::{plain_len, sanitize_post_html};
 use crate::search::{index_delete, index_upsert};
-use crate::state::{AppState, MAX_BODY_CHARS, PostMode, is_admin, ui_for};
+use crate::state::{AppState, MAX_BODY_CHARS, PostMode, is_admin, max_image_data_for, ui_for};
 use crate::store::NewPost;
 use std::hash::{Hash, Hasher};
 
 pub fn handle_post_image(state: &AppState, request: &Request) -> Result<Response, HttpError> {
     let id = route_post_id(request)?;
     let data = state.store.image_data(id);
-    image_response(request, data)
+    image_response(request, data, state.site.max_served_image_bytes)
 }
 
 pub fn handle_pending_post_image(
@@ -29,14 +29,24 @@ pub fn handle_pending_post_image(
         return Err(HttpError::not_found("image missing"));
     }
     let id = route_post_id(request)?;
-    image_response(request, state.store.pending_image_data(id))
+    image_response(
+        request,
+        state.store.pending_image_data(id),
+        state.site.max_served_image_bytes,
+    )
 }
 
-/// Serves a stored image. The configured size limit applies only to new uploads,
-/// so images stored before a limit reduction stay viewable.
+/// Serves a stored image.
+///
+/// The upload limit applies only to new uploads. Serving uses its own cap
+/// (`MYFEED_MAX_SERVED_IMAGE_BYTES`, 20 MiB by default, the highest configurable
+/// upload limit), so images stored before a limit reduction stay viewable while a
+/// stored image above the cap is refused with HTTP 413 instead of being decoded
+/// and sent.
 fn image_response(
     request: &Request,
     data: rusqlite::Result<Option<String>>,
+    max_served_bytes: usize,
 ) -> Result<Response, HttpError> {
     let data = data
         .map_err(|err| {
@@ -44,11 +54,24 @@ fn image_response(
             HttpError::failed("Could not load image.")
         })?
         .ok_or_else(|| HttpError::not_found("image missing"))?;
+    if data.len() > max_image_data_for(max_served_bytes) {
+        return Err(HttpError::status(
+            413,
+            "stored image exceeds the serving limit",
+        ));
+    }
     let (mime, bytes) = decode_image(&data, usize::MAX, usize::MAX)?;
+    if bytes.len() > max_served_bytes {
+        return Err(HttpError::status(
+            413,
+            "stored image exceeds the serving limit",
+        ));
+    }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hash);
     mime.hash(&mut hash);
     let etag = format!("\"{:x}\"", hash.finish());
+    let length = bytes.len().to_string();
     let response = if request
         .headers()
         .get("if-none-match")
@@ -61,8 +84,9 @@ fn image_response(
             .with_body(bytes)
     };
     Ok(response
+        .with_header("content-length", length)
         .with_header("etag", etag)
-        .with_header("cache-control", "no-cache")
+        .with_header("cache-control", "public, max-age=300, must-revalidate")
         .with_header("x-content-type-options", "nosniff"))
 }
 

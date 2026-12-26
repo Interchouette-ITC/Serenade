@@ -33,7 +33,7 @@ Symfony Demo / Fast Track: framework forms, security habits, HTML pages - not a 
 - `GET /?around={id}` jump to an old post without loading the archive
 - `GET /feed/latest` lightweight latest-post id for hourly update checks
 - `GET /posts/{id}` direct server-rendered post page
-- `GET /posts/{id}/image` separately served SQLite upload, with cache revalidation
+- `GET /posts/{id}/image` separately served SQLite upload, with `Content-Length`, `ETag` revalidation and short public caching; stored images above `MYFEED_MAX_SERVED_IMAGE_BYTES` (20 MiB default) get HTTP 413
 - `GET /posts/{id}/comments?after={id}` next approved-comment window; `before={id}` goes back
 - `GET /search?q=` in-memory post search (body + category)
 - `GET /locale/{code}` sticky UI locale cookie (`en` / `fr`); post bodies stay author language

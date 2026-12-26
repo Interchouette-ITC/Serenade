@@ -159,6 +159,20 @@ fn public_admin_link(ui: &Ui<'_>, href: &str, show: bool) -> String {
 }
 
 fn public_brand_html(site: &SiteConfig, feed_href: &str) -> String {
+    if let Some(split) = &site.brand_split {
+        let link = |href: &str, label: &str, part: &str| {
+            format!(
+                r#"<a class="myfeed-brand-link myfeed-brand-{part} text-decoration-none text-reset" href="{href}">{label}</a>"#,
+                href = escape_attr(href),
+                label = escape_html(label),
+            )
+        };
+        return format!(
+            r#"{} <span class="myfeed-brand-separator" aria-hidden="true">&middot;</span> {}"#,
+            link(&split.primary_url, &split.primary, "primary"),
+            link(feed_href, &split.secondary, "secondary"),
+        );
+    }
     let brand = escape_html(&site.brand);
     let href = site.home_url.as_deref().unwrap_or(feed_href);
     format!(
@@ -190,6 +204,8 @@ fn extra_nav_links(site: &SiteConfig) -> String {
 
 /// Inputs for the public feed page.
 pub struct FeedView<'a> {
+    /// Page metadata rendered into `<head>`.
+    pub head: &'a PageHead<'a>,
     /// Translated chrome.
     pub ui: &'a Ui<'a>,
     /// Bounded, already-rendered feed window.
@@ -280,14 +296,9 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
       {feed_html}
     </div>
   </main>
-  <footer class="border-top pt-3 mt-4">
-    <p class="mb-0 text-center text-secondary small">
-      {footer}
-    </p>
-  </footer>
+  {footer}
 </div>
 {delete_modal}
-{about}
 {image_modal}
 "#,
         brand_html = public_brand_html(site, &feed_href),
@@ -298,19 +309,7 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         search_href = escape_attr(&search_href),
         admin_link = public_admin_link(ui, &admin_href, view.show_admin_link),
         nav_search = escape_html(&ui.t("nav_search")),
-        footer = view.footer_html.map_or_else(
-            || format!(
-                r##"<a href="#about-myfeed" class="text-secondary" data-bs-toggle="modal" data-bs-target="#about-myfeed">{}</a>
-      <span class="mx-1">·</span>
-      {}
-      <span class="mx-1">·</span>
-      {}"##,
-                escape_html(&ui.t("footer_about")),
-                escape_html(&ui.t("footer_stack")),
-                escape_html(&ui.t("footer_scroll")),
-            ),
-            str::to_owned,
-        ),
+        footer = public_footer_html(ui, view.footer_html),
         delete_modal = if view.admin {
             delete_post_modal(ui)
         } else {
@@ -322,21 +321,17 @@ pub fn feed_page(view: &FeedView<'_>) -> String {
         blocked = escape_attr(&ui.t("feed_blocked")),
         missing = escape_attr(&ui.t("feed_missing")),
         new_posts = escape_html(&ui.t("feed_new_posts")),
-        about = if view.footer_html.is_some() {
-            String::new()
-        } else {
-            about_modal(ui)
-        },
         image_modal = image_modal(ui),
     );
-    document_for_site(
-        &site.brand,
+    let document = document_for_site(
+        &view.head.title,
         &body,
         view.composer_open,
         ui.locale().language(),
         view.host,
         site,
-    )
+    );
+    with_page_head(&document, view.head)
 }
 
 fn flash_banner(flash: Option<(&str, bool)>) -> String {
@@ -371,8 +366,8 @@ pub fn search_page(
     query: &str,
     hits: &[SearchHitView<'_>],
     show_admin_link: bool,
-    host: &str,
     site: &SiteConfig,
+    chrome: &PublicChrome<'_>,
 ) -> String {
     let feed_href = path(routes, "feed", &[]).unwrap_or_else(|_| site.url("/"));
     let search_href = path(routes, "search", &[]).unwrap_or_else(|_| site.url("/search"));
@@ -445,8 +440,10 @@ pub fn search_page(
       {results_html}
     </section>
   </main>
+  {footer}
 </div>
 "#,
+        footer = public_footer_html(ui, chrome.footer_html),
         brand_html = public_brand_html(site, &feed_href),
         tagline = public_tagline(ui, site),
         extra_nav = extra_nav_links(site),
@@ -461,14 +458,15 @@ pub fn search_page(
         search_placeholder = escape_attr(&ui.t("search_placeholder")),
         search_submit = escape_html(&ui.t("search_submit")),
     );
-    document_for_site(
-        &format!("{} · {}", site.brand, ui.t("nav_search")),
+    let document = document_for_site(
+        &chrome.head.title,
         &body,
         false,
         ui.locale().language(),
-        host,
+        chrome.host,
         site,
-    )
+    );
+    with_page_head(&document, chrome.head)
 }
 
 pub fn feed_window(ui: &Ui<'_>, batch: &FeedBatch, cards: &str, base_path: &str) -> String {
@@ -715,12 +713,14 @@ pub fn single_post_page(
     admin: bool,
     host: &str,
     site: &SiteConfig,
+    footer_html: Option<&str>,
+    head: &PageHead<'_>,
 ) -> String {
     let feed_href = site.url("/");
     let body = format!(
         r#"<main class="myfeed-shell" data-feed-labels data-loading="{loading}" data-error="{error}">
         <nav class="mb-3"><a href="{feed_href}">{feed}</a></nav>
-        {card}</main>{modal}{image_modal}"#,
+        {card}{footer}</main>{modal}{image_modal}"#,
         feed_href = escape_attr(&feed_href),
         feed = escape_html(&ui.t("nav_feed")),
         loading = escape_attr(&ui.t("feed_loading")),
@@ -731,15 +731,17 @@ pub fn single_post_page(
             String::new()
         },
         image_modal = image_modal(ui),
+        footer = public_footer_html(ui, footer_html),
     );
-    document_for_site(
-        &site.brand,
+    let document = document_for_site(
+        &head.title,
         &body,
         false,
         ui.locale().language(),
         host,
         site,
-    )
+    );
+    with_page_head(&document, head)
 }
 
 pub struct PendingComments<'a> {
@@ -1032,6 +1034,157 @@ pub fn redirect_with_cookie(location: &str, cookie: &str) -> serenade_http::Resp
 #[must_use]
 pub fn emoji_picker() -> String {
     picker_html()
+}
+
+/// Shared public footer: the configured trusted HTML, or the default About footer.
+fn public_footer_html(ui: &Ui<'_>, footer_html: Option<&str>) -> String {
+    let footer = footer_html.map_or_else(
+        || {
+            format!(
+                r##"<a href="#about-myfeed" class="text-secondary" data-bs-toggle="modal" data-bs-target="#about-myfeed">{}</a>
+<span class="mx-1">·</span>
+{}
+<span class="mx-1">·</span>
+{}"##,
+                escape_html(&ui.t("footer_about")),
+                escape_html(&ui.t("footer_stack")),
+                escape_html(&ui.t("footer_scroll")),
+            )
+        },
+        str::to_owned,
+    );
+    let about = if footer_html.is_some() {
+        String::new()
+    } else {
+        about_modal(ui)
+    };
+    format!(
+        r#"<footer class="border-top pt-3 mt-4">
+    <p class="mb-0 text-center text-secondary small">
+      {footer}
+    </p>
+  </footer>
+  {about}""#
+    )
+}
+
+/// Shared chrome of public pages other than the feed.
+pub struct PublicChrome<'a> {
+    /// Configured trusted footer HTML, or `None` for the default footer.
+    pub footer_html: Option<&'a str>,
+    /// Page metadata rendered into `<head>`.
+    pub head: &'a PageHead<'a>,
+    /// Request `Host` used to pick the analytics profile.
+    pub host: &'a str,
+}
+
+/// Per-page metadata rendered into `<head>` of a public page.
+#[derive(Debug, Default)]
+pub struct PageHead<'a> {
+    /// Document title (plain text; escaped when rendered).
+    pub title: String,
+    /// Meta description.
+    pub description: String,
+    /// Absolute canonical URL, when the public origin is known.
+    pub canonical: Option<String>,
+    /// Open Graph type (`website` or `article`).
+    pub og_type: &'a str,
+    /// Absolute Open Graph image URL, when the page has one.
+    pub og_image: Option<String>,
+    /// Site name for `og:site_name`.
+    pub site_name: &'a str,
+    /// Optional trusted HTML appended to `<head>` (theme `head.html` or config).
+    pub extra_html: Option<&'a str>,
+}
+
+/// Plain-text excerpt of sanitized post HTML, collapsed and cut on a word boundary.
+#[must_use]
+pub fn text_excerpt(html: &str, max_chars: usize) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                text.push(' ');
+            }
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = text
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(max_chars).collect();
+    let trimmed = cut
+        .rsplit_once(' ')
+        .map_or(cut.as_str(), |(head, _)| head)
+        .trim_end_matches([',', ';', ':', '.', ' ']);
+    format!("{trimmed}\u{2026}")
+}
+
+fn with_page_head(document: &str, head: &PageHead<'_>) -> String {
+    let mut tags = String::new();
+    let description = escape_attr(&head.description);
+    if !head.description.is_empty() {
+        let _ = write!(
+            tags,
+            "\n<meta name=\"description\" content=\"{description}\" />"
+        );
+    }
+    if let Some(canonical) = &head.canonical {
+        let _ = write!(
+            tags,
+            "\n<link rel=\"canonical\" href=\"{}\" />",
+            escape_attr(canonical)
+        );
+    }
+    let og_type = if head.og_type.is_empty() {
+        "website"
+    } else {
+        head.og_type
+    };
+    let _ = write!(
+        tags,
+        "\n<meta property=\"og:type\" content=\"{}\" />\n<meta property=\"og:site_name\" content=\"{}\" />\n<meta property=\"og:title\" content=\"{}\" />",
+        escape_attr(og_type),
+        escape_attr(head.site_name),
+        escape_attr(&head.title),
+    );
+    if !head.description.is_empty() {
+        let _ = write!(
+            tags,
+            "\n<meta property=\"og:description\" content=\"{description}\" />"
+        );
+    }
+    if let Some(canonical) = &head.canonical {
+        let _ = write!(
+            tags,
+            "\n<meta property=\"og:url\" content=\"{}\" />",
+            escape_attr(canonical)
+        );
+    }
+    if let Some(image) = &head.og_image {
+        let _ = write!(
+            tags,
+            "\n<meta property=\"og:image\" content=\"{}\" />",
+            escape_attr(image)
+        );
+    }
+    if let Some(extra) = head.extra_html {
+        tags.push('\n');
+        tags.push_str(extra);
+    }
+    document.replacen("</head>", &format!("{tags}\n</head>"), 1)
 }
 
 #[cfg(test)]

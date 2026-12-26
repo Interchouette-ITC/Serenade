@@ -151,8 +151,12 @@ pub fn handle_search(state: &AppState, request: &Request) -> Response {
             &q,
             &hit_views,
             state.show_admin_link,
-            &host,
             &state.site,
+            &crate::html::PublicChrome {
+                host: &host,
+                footer_html: state.footer_html.as_deref(),
+                head: &crate::meta::search_head(state, request, &ui),
+            },
         ),
     )
 }

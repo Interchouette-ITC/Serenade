@@ -23,9 +23,16 @@ pub const ADMIN_COOKIE: &str = "myfeed_admin";
 /// including nested ones, do not share an admin session.
 pub const ADMIN_COOKIE_MOUNTED_PREFIX: &str = "myfeed_admin_mounted";
 pub const LOCALE_COOKIE: &str = "_locale";
-pub const MAX_IMAGE_BYTES: usize = 1024 * 1024;
-pub const MAX_IMAGE_DATA: usize = 1_398_200;
+/// Default maximum size of a newly uploaded image (5 MiB).
+pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+/// Longest accepted image data URL for the default upload limit.
+pub const MAX_IMAGE_DATA: usize = max_image_data_for(MAX_IMAGE_BYTES);
 pub const MAX_CONFIGURED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Default maximum size of a stored image served by the image routes (20 MiB).
+///
+/// It matches the highest configurable upload limit, so images uploaded under any
+/// allowed upload limit, or stored before a limit reduction, stay viewable.
+pub const MAX_SERVED_IMAGE_BYTES: usize = MAX_CONFIGURED_IMAGE_BYTES;
 pub const MAX_BODY_CHARS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -55,6 +62,17 @@ pub struct NavLink {
     pub url: String,
 }
 
+/// Optional site title split into two links.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BrandSplit {
+    /// First part, linking to `primary_url`.
+    pub primary: String,
+    /// Link of the first part (usually an external main site).
+    pub primary_url: String,
+    /// Second part, linking to the feed root.
+    pub secondary: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct SiteConfig {
     pub base_path: String,
@@ -65,6 +83,14 @@ pub struct SiteConfig {
     pub post_mode: PostMode,
     pub max_image_bytes: usize,
     pub max_image_data: usize,
+    /// Largest stored image the image routes serve.
+    pub max_served_image_bytes: usize,
+    /// Optional two-link site title.
+    pub brand_split: Option<BrandSplit>,
+    /// Absolute public origin (`https://example.com`) for canonical and Open Graph URLs.
+    pub public_url: Option<String>,
+    /// Default meta description for pages without their own text.
+    pub description: Option<String>,
     pub analytics_enabled: bool,
     pub seed_sample: bool,
 }
@@ -80,6 +106,10 @@ impl Default for SiteConfig {
             post_mode: PostMode::Moderated,
             max_image_bytes: MAX_IMAGE_BYTES,
             max_image_data: MAX_IMAGE_DATA,
+            max_served_image_bytes: MAX_SERVED_IMAGE_BYTES,
+            brand_split: None,
+            public_url: None,
+            description: None,
             analytics_enabled: true,
             seed_sample: true,
         }
@@ -217,6 +247,8 @@ pub struct AppState {
     pub theme_css: Option<PathBuf>,
     pub theme_preload_image: Option<String>,
     pub footer_html: Option<String>,
+    /// Trusted HTML appended to the `<head>` of public pages.
+    pub head_html: Option<String>,
     pub show_admin_link: bool,
     pub favicon_file: Option<PathBuf>,
     pub site: SiteConfig,

@@ -38,8 +38,8 @@ use crate::posts::{
 use crate::search::{handle_search, rebuild_search_index};
 use crate::state::{
     AppState, DEFAULT_ADMIN, DEFAULT_BIND, DEFAULT_CSRF, LOCALE_COOKIE, MAX_CONFIGURED_IMAGE_BYTES,
-    MAX_IMAGE_BYTES, PostMode, SiteConfig, handle_locale_set, is_admin, is_safe_url,
-    max_image_data_for, normalize_base_path, parse_nav_links, prefixed_url, ui_for,
+    MAX_IMAGE_BYTES, MAX_SERVED_IMAGE_BYTES, PostMode, SiteConfig, handle_locale_set, is_admin,
+    is_safe_url, max_image_data_for, normalize_base_path, parse_nav_links, prefixed_url, ui_for,
 };
 use crate::store::{FeedStore, NewPost};
 
@@ -585,6 +585,75 @@ fn locale_negotiator() -> LocaleNegotiator {
         .with_cookie_name(LOCALE_COOKIE)
 }
 
+fn env_text(name: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    match std::env::var(name) {
+        Ok(value) => {
+            let value = value.trim().to_owned();
+            Ok((!value.is_empty()).then_some(value))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(format!("invalid {name}: {error}").into()),
+    }
+}
+
+/// Optional two-link site title: `MYFEED_BRAND_PRIMARY` and `MYFEED_BRAND_SECONDARY`
+/// must be set together. The first link targets `MYFEED_BRAND_PRIMARY_URL`, or
+/// `MYFEED_HOME_URL` when that is unset.
+fn brand_split_from_env(
+    home_url: Option<&str>,
+) -> Result<Option<crate::state::BrandSplit>, Box<dyn std::error::Error>> {
+    let primary = env_text("MYFEED_BRAND_PRIMARY")?;
+    let secondary = env_text("MYFEED_BRAND_SECONDARY")?;
+    let primary_url = env_text("MYFEED_BRAND_PRIMARY_URL")?;
+    match (primary, secondary) {
+        (None, None) => {
+            if primary_url.is_some() {
+                return Err(
+                    "MYFEED_BRAND_PRIMARY_URL requires MYFEED_BRAND_PRIMARY and MYFEED_BRAND_SECONDARY"
+                        .into(),
+                );
+            }
+            Ok(None)
+        }
+        (Some(primary), Some(secondary)) => {
+            let url = primary_url
+                .or_else(|| home_url.map(str::to_owned))
+                .ok_or("MYFEED_BRAND_PRIMARY needs MYFEED_BRAND_PRIMARY_URL or MYFEED_HOME_URL")?;
+            if !is_safe_url(&url) {
+                return Err(
+                    "MYFEED_BRAND_PRIMARY_URL must be http(s):// or a relative / path".into(),
+                );
+            }
+            Ok(Some(crate::state::BrandSplit {
+                primary,
+                primary_url: url,
+                secondary,
+            }))
+        }
+        _ => Err("MYFEED_BRAND_PRIMARY and MYFEED_BRAND_SECONDARY must be set together".into()),
+    }
+}
+
+/// Validates `MYFEED_PUBLIC_URL` as an absolute http(s) origin with an optional path.
+fn normalize_public_url(raw: &str) -> Result<String, String> {
+    let value = raw.trim().trim_end_matches('/');
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"));
+    let Some(rest) = rest else {
+        return Err("MYFEED_PUBLIC_URL must start with http:// or https://".into());
+    };
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || value.contains(['?', '#', '"', '\'', '<', '>', ' '])
+    {
+        return Err(
+            "MYFEED_PUBLIC_URL must be an absolute http(s) URL without query or fragment".into(),
+        );
+    }
+    Ok(value.to_owned())
+}
+
 fn site_config_from_env() -> Result<SiteConfig, Box<dyn std::error::Error>> {
     let base_path = match std::env::var("MYFEED_BASE_PATH") {
         Ok(value) => normalize_base_path(&value)?,
@@ -635,6 +704,31 @@ fn site_config_from_env() -> Result<SiteConfig, Box<dyn std::error::Error>> {
         }
         _ => MAX_IMAGE_BYTES,
     };
+    let max_served_image_bytes = match std::env::var("MYFEED_MAX_SERVED_IMAGE_BYTES") {
+        Ok(value) if !value.trim().is_empty() => {
+            let parsed = value
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "MYFEED_MAX_SERVED_IMAGE_BYTES must be a positive integer")?;
+            if parsed == 0 || parsed > MAX_CONFIGURED_IMAGE_BYTES {
+                return Err(format!(
+                    "MYFEED_MAX_SERVED_IMAGE_BYTES must be between 1 and {MAX_CONFIGURED_IMAGE_BYTES}"
+                )
+                .into());
+            }
+            parsed
+        }
+        _ => MAX_SERVED_IMAGE_BYTES,
+    };
+    let brand_split = brand_split_from_env(home_url.as_deref())?;
+    let public_url = match std::env::var("MYFEED_PUBLIC_URL") {
+        Ok(value) if !value.trim().is_empty() => Some(normalize_public_url(&value)?),
+        _ => None,
+    };
+    let description = std::env::var("MYFEED_DESCRIPTION")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let analytics_enabled = std::env::var("MYFEED_ANALYTICS").map_or(true, |value| {
         value != "0" && !value.eq_ignore_ascii_case("false")
     });
@@ -650,10 +744,41 @@ fn site_config_from_env() -> Result<SiteConfig, Box<dyn std::error::Error>> {
         post_mode,
         max_image_bytes,
         max_image_data: max_image_data_for(max_image_bytes),
+        max_served_image_bytes,
+        brand_split,
+        public_url,
+        description,
         analytics_enabled,
         seed_sample,
     };
     Ok(site)
+}
+
+/// Trusted extra `<head>` HTML: `MYFEED_HEAD_FILE`, else `head.html` next to the theme CSS.
+fn head_html_from_env(
+    theme_css: Option<&Path>,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let head_html = match std::env::var_os("MYFEED_HEAD_FILE") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            Some(std::fs::read_to_string(&path).map_err(|error| {
+                format!(
+                    "MYFEED_HEAD_FILE={} could not be read: {error}",
+                    path.display()
+                )
+            })?)
+        }
+        None => theme_css
+            .map(|theme| theme.with_file_name("head.html"))
+            .filter(|path| path.is_file())
+            .map(|path| {
+                std::fs::read_to_string(&path).map_err(|error| {
+                    format!("theme head {} could not be read: {error}", path.display())
+                })
+            })
+            .transpose()?,
+    };
+    Ok(head_html)
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -685,6 +810,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
         })
         .transpose()?;
+    let head_html = head_html_from_env(theme_css.as_deref())?;
     let favicon_file = validate_theme_files(theme_css.as_deref())?;
 
     let site = site_config_from_env()?;
@@ -721,6 +847,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         theme_css,
         theme_preload_image,
         footer_html,
+        head_html,
         show_admin_link: admin_path == "/admin",
         favicon_file,
         site: site.clone(),
@@ -1065,6 +1192,7 @@ mod tests {
             theme_css: None,
             theme_preload_image: None,
             footer_html: None,
+            head_html: None,
             show_admin_link: true,
             favicon_file: None,
             site: SiteConfig::default(),
@@ -1080,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn editing_accepts_images_up_to_the_one_mib_limit() {
+    fn editing_accepts_images_up_to_the_default_limit() {
         use serenade_security::CsrfTokenManager;
 
         let state = state();
@@ -1838,9 +1966,10 @@ mod tests {
             post_mode: PostMode::AdminOnly,
             max_image_bytes: 8 * 1024 * 1024,
             max_image_data: max_image_data_for(8 * 1024 * 1024),
-            analytics_enabled: false,
-            seed_sample: false,
+            ..SiteConfig::default()
         };
+        s.site.analytics_enabled = false;
+        s.site.seed_sample = false;
         s.matcher =
             UrlMatcher::new(routes_with_base("/secret-wall", "/wall").expect("wall routes"));
         s.show_admin_link = false;
@@ -2220,5 +2349,166 @@ mod tests {
         let s = mounted_state("/feed", "/admin");
         let latest = get(&s, "/feed/feed/latest", "", true).expect("mounted latest");
         assert_eq!(latest.status(), 200);
+    }
+
+    fn get_with_host(state: &AppState, path: &str, host: &str) -> Response {
+        let mut request = Request::new(Method::Get, path).with_header("host", host);
+        handle(state, &mut request).expect("page")
+    }
+
+    #[test]
+    fn theme_footer_is_rendered_on_every_public_page() {
+        let mut state = state();
+        seed_if_empty(&state.store);
+        let id = state.store.latest_id().expect("latest");
+        for custom in [false, true] {
+            state.footer_html = custom.then(|| "<span id=\"custom-footer\">Custom</span>".into());
+            for path in [
+                "/".to_owned(),
+                "/search?q=meet".to_owned(),
+                format!("/posts/{id}"),
+            ] {
+                let (path, query) = path.split_once('?').unwrap_or((path.as_str(), ""));
+                let response = get(&state, path, query, false).expect("public page");
+                assert_eq!(response.status(), 200, "{path}");
+                let html = response.body_str().expect("html");
+                assert_eq!(html.matches("<footer").count(), 1, "{path}");
+                if custom {
+                    assert!(html.contains("id=\"custom-footer\""), "{path}");
+                    assert!(!html.contains("about-myfeed"), "{path}");
+                } else {
+                    assert!(html.contains("href=\"#about-myfeed\""), "{path}");
+                    assert_eq!(html.matches("id=\"about-myfeed\"").count(), 1, "{path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_pages_get_default_head_metadata() {
+        let mut state = state();
+        seed_if_empty(&state.store);
+        state.site.public_url = Some("https://feed.example".into());
+        let feed = get_with_host(&state, "/", "ignored.example");
+        let html = feed.body_str().expect("feed");
+        assert!(html.contains("<title>MyFeed</title>"));
+        assert!(html.contains("<meta name=\"description\""));
+        assert!(html.contains("<link rel=\"canonical\" href=\"https://feed.example/\" />"));
+        assert!(html.contains("<meta property=\"og:type\" content=\"website\" />"));
+        assert!(html.contains("<meta property=\"og:url\" content=\"https://feed.example/\" />"));
+
+        let search = get_with_host(&state, "/search", "ignored.example");
+        let html = search.body_str().expect("search");
+        assert!(html.contains("<title>MyFeed · Search</title>"));
+        assert!(html.contains("href=\"https://feed.example/search\""));
+
+        let post = state.store.add_post(NewPost {
+            body: "<p>Tom &amp; Jerry <strong>escape</strong> together</p>".into(),
+            embed_url: None,
+            image_data: Some(format!(
+                "data:image/png;base64,{}",
+                BASE64.encode(include_bytes!("../assets/favicon.png"))
+            )),
+            category: "life".into(),
+        });
+        let page = get_with_host(&state, &format!("/posts/{}", post.id), "ignored.example");
+        let html = page.body_str().expect("post");
+        assert!(
+            html.contains("<title>Tom &amp; Jerry escape together · MyFeed</title>"),
+            "{html}"
+        );
+        assert!(html.contains(
+            "<meta property=\"og:description\" content=\"Tom &amp; Jerry escape together\" />"
+        ));
+        assert!(html.contains("<meta property=\"og:type\" content=\"article\" />"));
+        let image = format!("https://feed.example/posts/{}/image", post.id);
+        assert!(html.contains(&format!(
+            "<meta property=\"og:image\" content=\"{image}\" />"
+        )));
+        let canonical = format!("https://feed.example/posts/{}", post.id);
+        assert!(html.contains(&format!("<link rel=\"canonical\" href=\"{canonical}\" />")));
+    }
+
+    #[test]
+    fn head_metadata_uses_request_host_and_theme_head_html() {
+        let mut state = state();
+        state.head_html = Some("<meta name=\"theme-color\" content=\"#123456\" />".into());
+        let response = get_with_host(&state, "/", "wall.example:8443");
+        let html = response.body_str().expect("feed");
+        assert!(html.contains("<link rel=\"canonical\" href=\"http://wall.example:8443/\" />"));
+        assert!(html.contains("<meta name=\"theme-color\" content=\"#123456\" />"));
+
+        let mut request = Request::new(Method::Get, "/")
+            .with_header("host", "wall.example")
+            .with_header("x-forwarded-proto", "https");
+        let response = handle(&state, &mut request).expect("feed");
+        assert!(
+            response
+                .body_str()
+                .expect("feed")
+                .contains("href=\"https://wall.example/\"")
+        );
+    }
+
+    #[test]
+    fn split_brand_renders_two_links_only_when_configured() {
+        let mut state = mounted_state("/wall", "/admin");
+        let single = get(&state, "/wall/", "", false).expect("feed");
+        let html = single.body_str().expect("feed");
+        assert!(html.contains(
+            r#"<a class="myfeed-brand-link text-decoration-none text-reset" href="/wall">MyFeed</a>"#
+        ));
+        assert!(!html.contains("myfeed-brand-primary"));
+
+        state.site.brand_split = Some(crate::state::BrandSplit {
+            primary: "Example Owner".into(),
+            primary_url: "https://example.com/".into(),
+            secondary: "Wall".into(),
+        });
+        for path in ["/wall/", "/wall/search"] {
+            let response = get(&state, path, "", false).expect("page");
+            let html = response.body_str().expect("page");
+            assert!(
+                html.contains(r#"href="https://example.com/">Example Owner</a>"#),
+                "{path}"
+            );
+            assert!(html.contains(r#"href="/wall">Wall</a>"#), "{path}");
+        }
+    }
+
+    #[test]
+    fn stored_images_above_the_serving_cap_are_refused() {
+        let mut state = state();
+        let bytes = include_bytes!("../assets/favicon.png");
+        let post = state.store.add_post(NewPost {
+            body: "<p>image</p>".into(),
+            embed_url: None,
+            image_data: Some(format!("data:image/png;base64,{}", BASE64.encode(bytes))),
+            category: "life".into(),
+        });
+        let path = format!("/posts/{}/image", post.id);
+        let served = get(&state, &path, "", false).expect("image");
+        assert_eq!(served.status(), 200);
+        assert_eq!(
+            served.headers().get("content-length"),
+            Some(bytes.len().to_string().as_str())
+        );
+        assert_eq!(
+            served.headers().get("cache-control"),
+            Some("public, max-age=300, must-revalidate")
+        );
+        assert!(served.headers().get("etag").is_some());
+
+        state.site.max_served_image_bytes = bytes.len() - 1;
+        let refused = get(&state, &path, "", false).expect_err("refused image");
+        assert_eq!(refused.status_code(), 413);
+    }
+
+    #[test]
+    fn default_image_limits_are_five_and_twenty_mib() {
+        let site = SiteConfig::default();
+        assert_eq!(site.max_image_bytes, 5 * 1024 * 1024);
+        assert_eq!(site.max_served_image_bytes, 20 * 1024 * 1024);
+        assert_eq!(site.max_image_data, max_image_data_for(5 * 1024 * 1024));
     }
 }
