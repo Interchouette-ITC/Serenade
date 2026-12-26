@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DESCRIPTION_CHARS","TITLE_EXCERPT_CHARS"],"fn":["feed_head","post_head","public_origin","search_head","site_description","theme_image"]};
