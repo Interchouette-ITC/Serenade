@@ -609,7 +609,7 @@ pub fn post_card(
     let embed = post
         .embed_url
         .as_deref()
-        .and_then(|url| embed_html(url).or_else(|| article_html(url, preview)))
+        .and_then(|url| embed_html(url).or_else(|| article_html(url, preview, base_path)))
         .unwrap_or_default();
     let img_url = prefixed_url(base_path, &format!("/posts/{}/image", post.id));
     let post_url = prefixed_url(base_path, &format!("/posts/{}", post.id));

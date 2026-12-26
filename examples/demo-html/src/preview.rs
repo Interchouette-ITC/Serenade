@@ -6,11 +6,30 @@ use url::Url;
 
 const MAX_HTML_BYTES: usize = 512 * 1024;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkPreview {
     pub title: String,
     pub image_url: Option<String>,
+    /// Row id of the stored preview, used by the local thumbnail route.
+    pub id: i64,
+    /// Whether the thumbnail bytes are stored locally.
+    pub has_local_image: bool,
 }
+
+/// Thumbnail bytes downloaded from a preview's image URL.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PreviewImage {
+    /// Sniffed image type (PNG, JPEG, WebP or GIF).
+    pub content_type: &'static str,
+    /// Raw image bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// User agent sent for preview fetches.
+///
+/// X (and some other sites) only include Open Graph tags for recognised link
+/// crawlers, so the agent identifies as one while keeping the app name.
+const PREVIEW_USER_AGENT: &str = "facebookexternalhit/1.1 Twitterbot/1.0 MyFeed/1.0 (link preview)";
 
 pub fn web_url(raw: &str) -> Option<Url> {
     if raw.len() > 4096 || raw.chars().any(char::is_whitespace) {
@@ -52,9 +71,13 @@ fn public_ip(ip: IpAddr) -> bool {
 }
 
 async fn request_public_url(url: &Url) -> Result<reqwest::Response, String> {
+    request_url(url, false).await
+}
+
+async fn request_url(url: &Url, allow_private: bool) -> Result<reqwest::Response, String> {
     let host = url.host_str().ok_or("Missing preview host")?;
     let port = url.port_or_known_default().ok_or("Missing preview port")?;
-    if !matches!((url.scheme(), port), ("http", 80) | ("https", 443)) {
+    if !allow_private && !matches!((url.scheme(), port), ("http", 80) | ("https", 443)) {
         return Err("Preview URLs must use standard HTTP(S) ports".into());
     }
     let addresses: Vec<SocketAddr> = match url.host() {
@@ -65,7 +88,9 @@ async fn request_public_url(url: &Url) -> Result<reqwest::Response, String> {
             .map_err(|err| err.to_string())?
             .collect(),
     };
-    if addresses.is_empty() || addresses.iter().any(|addr| !public_ip(addr.ip())) {
+    if !allow_private
+        && (addresses.is_empty() || addresses.iter().any(|addr| !public_ip(addr.ip())))
+    {
         return Err("Preview host must resolve only to public addresses".into());
     }
     // Pin validated DNS results; callers validate redirects before making another request.
@@ -74,7 +99,7 @@ async fn request_public_url(url: &Url) -> Result<reqwest::Response, String> {
         .redirect(reqwest::redirect::Policy::none())
         .resolve_to_addrs(host, &addresses)
         .timeout(Duration::from_secs(5))
-        .user_agent("MyFeed/1.0 (article preview)")
+        .user_agent(PREVIEW_USER_AGENT)
         .build()
         .map_err(|err| err.to_string())?;
     client
@@ -84,9 +109,13 @@ async fn request_public_url(url: &Url) -> Result<reqwest::Response, String> {
         .map_err(|err| err.to_string())
 }
 
-async fn fetch_page(mut url: Url) -> Result<(Url, String), String> {
+async fn fetch_page(url: Url) -> Result<(Url, String), String> {
+    fetch_page_with(url, false).await
+}
+
+async fn fetch_page_with(mut url: Url, allow_private: bool) -> Result<(Url, String), String> {
     for _ in 0..=3 {
-        let mut response = request_public_url(&url).await?;
+        let mut response = request_url(&url, allow_private).await?;
         if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -202,7 +231,90 @@ fn parse(url: &Url, html: &str) -> LinkPreview {
         .and_then(|image| url.join(&image).ok())
         .filter(|image| web_url(image.as_str()).is_some())
         .map(String::from);
-    LinkPreview { title, image_url }
+    LinkPreview {
+        title,
+        image_url,
+        id: 0,
+        has_local_image: false,
+    }
+}
+
+/// Detects a supported raster image type from its leading bytes.
+#[must_use]
+pub fn sniff_image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+async fn fetch_image_bytes(url: Url, max_bytes: usize) -> Result<PreviewImage, String> {
+    fetch_image_with(url, max_bytes, false).await
+}
+
+async fn fetch_image_with(
+    mut url: Url,
+    max_bytes: usize,
+    allow_private: bool,
+) -> Result<PreviewImage, String> {
+    for _ in 0..=3 {
+        let mut response = request_url(&url, allow_private).await?;
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .ok_or("Redirect without Location")?
+                .to_str()
+                .map_err(|err| err.to_string())?;
+            let next = url.join(location).map_err(|err| err.to_string())?;
+            url = web_url(next.as_str()).ok_or("Invalid preview image redirect")?;
+            continue;
+        }
+        response
+            .error_for_status_ref()
+            .map_err(|err| err.to_string())?;
+        if response
+            .content_length()
+            .is_some_and(|length| length > max_bytes as u64)
+        {
+            return Err("Preview image exceeds the size limit".into());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
+            if bytes.len() + chunk.len() > max_bytes {
+                return Err("Preview image exceeds the size limit".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        // Trust the bytes, not the declared type: some CDNs send a generic type.
+        let content_type =
+            sniff_image_type(&bytes).ok_or("Preview image is not a supported image")?;
+        return Ok(PreviewImage {
+            content_type,
+            bytes,
+        });
+    }
+    Err("Too many preview image redirects".into())
+}
+
+/// Downloads a preview thumbnail with the same SSRF checks as page fetches.
+///
+/// # Errors
+///
+/// Returns an error when the URL is unsafe, the host is not public, the
+/// response fails, exceeds the size limit, or is not a PNG, JPEG, WebP or GIF.
+pub async fn fetch_image(raw: &str, max_bytes: usize) -> Result<PreviewImage, String> {
+    let url = web_url(raw).ok_or("Invalid preview image URL")?;
+    tokio::time::timeout(Duration::from_secs(8), fetch_image_bytes(url, max_bytes))
+        .await
+        .map_err(|_| "Preview image timed out".to_string())?
 }
 
 #[cfg(test)]
@@ -229,6 +341,152 @@ mod tests {
         );
         assert_eq!(preview.title, "Plain article");
         assert!(preview.image_url.is_none());
+    }
+
+    #[test]
+    fn sniffs_supported_image_types_only() {
+        assert_eq!(
+            sniff_image_type(b"\x89PNG\r\n\x1a\nrest"),
+            Some("image/png")
+        );
+        assert_eq!(
+            sniff_image_type(&[0xff, 0xd8, 0xff, 0xe0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(sniff_image_type(b"GIF89a..."), Some("image/gif"));
+        assert_eq!(
+            sniff_image_type(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some("image/webp")
+        );
+        assert_eq!(
+            sniff_image_type(b"<svg xmlns=\"http://www.w3.org/2000/svg\">"),
+            None
+        );
+        assert_eq!(sniff_image_type(b"<!doctype html>"), None);
+        assert_eq!(sniff_image_type(b""), None);
+    }
+
+    #[test]
+    fn preview_user_agent_identifies_as_a_link_crawler() {
+        assert!(PREVIEW_USER_AGENT.contains("Twitterbot"));
+        assert!(PREVIEW_USER_AGENT.contains("facebookexternalhit"));
+    }
+
+    /// Minimal HTTP/1.1 server on a loopback port for mocked preview fetches.
+    async fn mock_server(
+        routes: Vec<(&'static str, &'static str, &'static str, Vec<u8>)>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buffer = vec![0u8; 8192];
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let path = request.split(' ').nth(1).unwrap_or("").to_owned();
+                let agent = request
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("user-agent")
+                            .then(|| value.trim().to_owned())
+                    })
+                    .unwrap_or_default();
+                log.lock().unwrap().push(agent);
+                let (status, content_type, body) = routes
+                    .iter()
+                    .find(|(route, _, _, _)| *route == path)
+                    .map_or(("404 Not Found", "text/plain", Vec::new()), |route| {
+                        (route.1, route.2, route.3.clone())
+                    });
+                let extra = if status.starts_with("302") {
+                    "Location: /card.png\r\n"
+                } else {
+                    ""
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (base, seen)
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmock";
+
+    #[tokio::test]
+    async fn mocked_fetches_read_crawler_metadata_and_store_images() {
+        let (base, seen) = mock_server(vec![
+            (
+                "/post",
+                "200 OK",
+                "text/html; charset=utf-8",
+                b"<meta property=\"og:title\" content=\"Mock post\"><meta property=\"og:image\" content=\"/redirect.png\">".to_vec(),
+            ),
+            ("/redirect.png", "302 Found", "text/plain", Vec::new()),
+            ("/card.png", "200 OK", "application/octet-stream", PNG.to_vec()),
+            ("/page.html", "200 OK", "text/html", b"<html></html>".to_vec()),
+            ("/huge.png", "200 OK", "image/png", [PNG, &[0u8; 64]].concat()),
+        ])
+        .await;
+
+        let url = web_url(&format!("{base}/post")).unwrap();
+        let (_, html) = fetch_page_with(url.clone(), true).await.unwrap();
+        let preview = parse(&url, &html);
+        assert_eq!(preview.title, "Mock post");
+        assert_eq!(
+            preview.image_url.as_deref(),
+            Some(format!("{base}/redirect.png").as_str())
+        );
+
+        let image = fetch_image_with(
+            web_url(preview.image_url.as_deref().unwrap()).unwrap(),
+            true_limit(),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(image.content_type, "image/png");
+        assert_eq!(image.bytes, PNG);
+
+        // Not an image, too large, and missing.
+        for (path, limit) in [
+            ("/page.html", 1024),
+            ("/huge.png", 16),
+            ("/missing.png", 1024),
+        ] {
+            assert!(
+                fetch_image_with(web_url(&format!("{base}{path}")).unwrap(), limit, true)
+                    .await
+                    .is_err(),
+                "{path}"
+            );
+        }
+        // Loopback stays refused without the test-only override.
+        assert!(
+            fetch_image(&format!("{base}/card.png"), 1024)
+                .await
+                .is_err()
+        );
+        assert!(fetch(&format!("{base}/post")).await.is_err());
+
+        let agents = seen.lock().unwrap().clone();
+        assert_ne!(agents, Vec::<String>::new());
+        assert!(agents.iter().all(|agent| agent == PREVIEW_USER_AGENT));
+    }
+
+    const fn true_limit() -> usize {
+        1024
     }
 
     #[test]
@@ -276,6 +534,17 @@ mod tests {
             "/another-short-link",
         ] {
             assert!(soundcloud_redirect(&short, invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_private_image_fetches() {
+        for raw in [
+            "http://127.0.0.1/thumb.png",
+            "http://169.254.169.254/thumb.png",
+            "file:///etc/passwd",
+        ] {
+            assert!(fetch_image(raw, 1024).await.is_err(), "{raw}");
         }
     }
 

@@ -89,6 +89,11 @@ fn routes_with_base(admin_path: &str, base_path: &str) -> Result<RouteCollection
         p("/posts/{id}/comments"),
         Method::Get,
     ))?;
+    collection.add(Route::with_method(
+        "preview_image",
+        p("/previews/{id}/image"),
+        Method::Get,
+    ))?;
     collection.add(Route::with_method("search", p("/search"), Method::Get))?;
     collection.add(Route::with_method("post_create", p("/posts"), Method::Post))?;
     collection.add(Route::with_method(
@@ -232,6 +237,7 @@ fn admin_path(value: &str) -> Result<String, String> {
             "locale",
             "_profiler",
             "healthz",
+            "previews",
         ]
         .contains(&segment)
     {
@@ -288,6 +294,7 @@ async fn handle(state: &AppState, request: &mut Request) -> Result<Response, Htt
         "feed_latest" => handle_latest(state),
         "post_show" | "comments_show" => handle_post_get(state, request),
         "post_image" => handle_post_image(state, request),
+        "preview_image" => crate::posts::handle_preview_image(state, request),
         "search" => Ok(preload_theme_image(
             state,
             request,
@@ -881,12 +888,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Keep room for ordinary form fields and the multipart envelope even when the
     // image limit is tiny, and allow the configured image plus that overhead.
     let payload_limit = payload_limit_for(site.max_image_bytes);
+    serve(&bind, state, async_kernel, payload_limit)
+}
+
+/// Serves requests, backfilling missing link preview thumbnails in the background.
+fn serve(
+    bind: &str,
+    state: Arc<AppState>,
+    async_kernel: AsyncHttpKernel,
+    payload_limit: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(serenade_http_actix::listen_with_payload_limit(
-        bind,
-        async_kernel,
-        payload_limit,
-    ))?;
+    runtime.block_on(async move {
+        tokio::spawn(async move {
+            crate::posts::backfill_preview_images(&state).await;
+        });
+        serenade_http_actix::listen_with_payload_limit(bind, async_kernel, payload_limit).await
+    })?;
     Ok(())
 }
 
@@ -915,8 +933,14 @@ mod tests {
                 &LinkPreview {
                     title: "Codex R600 UVD fix".into(),
                     image_url: Some("https://www.phoronix.com/thumbnail.jpg".into()),
+                    id: 0,
+                    has_local_image: false,
                 },
             )
+            .unwrap();
+        state
+            .store
+            .save_preview_image(url, Some(("image/png", b"\x89PNG\r\n\x1a\n")))
             .unwrap();
         let token = state.csrf.get_token("post").unwrap();
         let mut request = Request::new(Method::Post, "/posts")
@@ -933,7 +957,8 @@ mod tests {
             let html = get(&state, path, "", false).unwrap();
             let html = html.body_str().unwrap();
             assert!(html.contains("Codex R600 UVD fix"));
-            assert!(html.contains("thumbnail.jpg"));
+            assert!(html.contains(r#"src="/previews/1/image""#));
+            assert!(!html.contains("thumbnail.jpg"));
             assert!(html.contains(&format!("href=\"{url}\"")));
         }
         let token = state.csrf.get_token("edit-1").unwrap();
@@ -985,6 +1010,8 @@ mod tests {
                 &LinkPreview {
                     title: "RIGO".into(),
                     image_url: None,
+                    id: 0,
+                    has_local_image: false,
                 },
             )
             .unwrap();
@@ -2510,5 +2537,94 @@ mod tests {
         assert_eq!(site.max_image_bytes, 5 * 1024 * 1024);
         assert_eq!(site.max_served_image_bytes, 20 * 1024 * 1024);
         assert_eq!(site.max_image_data, max_image_data_for(5 * 1024 * 1024));
+    }
+
+    #[test]
+    fn stored_preview_thumbnails_are_served_locally_under_the_base_path() {
+        use crate::preview::LinkPreview;
+
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\nlocal";
+        let state = mounted_state("/wall", "/admin");
+        let url = "https://example.com/article";
+        state
+            .store
+            .save_link_preview(
+                url,
+                &LinkPreview {
+                    title: "Stored article".into(),
+                    image_url: Some("https://cdn.example.com/remote-thumb.png".into()),
+                    id: 0,
+                    has_local_image: false,
+                },
+            )
+            .unwrap();
+        state.store.add_post(NewPost {
+            body: "<p>Article</p>".into(),
+            embed_url: Some(url.into()),
+            image_data: None,
+            category: "Work".into(),
+        });
+        let preview = state.store.link_preview(url).unwrap().unwrap();
+
+        // Without a local copy, the remote thumbnail is not hot-linked.
+        let html = get(&state, "/wall/posts/1", "", false).unwrap();
+        let html = html.body_str().unwrap();
+        assert!(html.contains("Stored article"));
+        assert!(!html.contains("remote-thumb.png"));
+        assert!(!html.contains("/previews/"));
+        assert_eq!(
+            get(
+                &state,
+                &format!("/wall/previews/{}/image", preview.id),
+                "",
+                false
+            )
+            .unwrap_err()
+            .status_code(),
+            404
+        );
+
+        state
+            .store
+            .save_preview_image(url, Some(("image/png", PNG)))
+            .unwrap();
+        let html = get(&state, "/wall/posts/1", "", false).unwrap();
+        let html = html.body_str().unwrap();
+        let src = format!("/wall/previews/{}/image", preview.id);
+        assert!(html.contains(&format!("src=\"{src}\"")));
+        assert!(html.contains("onerror"));
+        assert!(!html.contains("remote-thumb.png"));
+
+        let image = get(&state, &src, "", false).unwrap();
+        assert_eq!(image.status(), 200);
+        assert_eq!(image.body(), PNG);
+        assert_eq!(image.headers().get("content-type"), Some("image/png"));
+        assert_eq!(
+            image.headers().get("x-content-type-options"),
+            Some("nosniff")
+        );
+        assert!(
+            image
+                .headers()
+                .get("cache-control")
+                .is_some_and(|value| value.contains("max-age"))
+        );
+        let etag = image.headers().get("etag").unwrap().to_owned();
+        let mut conditional = Request::new(Method::Get, &src).with_header("if-none-match", &etag);
+        assert_eq!(handle(&state, &mut conditional).unwrap().status(), 304);
+
+        for path in ["/wall/previews/999/image", "/wall/previews/abc/image"] {
+            assert!(get(&state, path, "", false).is_err(), "{path}");
+        }
+        // The unmounted path is not served under a base path.
+        assert!(
+            get(
+                &state,
+                &format!("/previews/{}/image", preview.id),
+                "",
+                false
+            )
+            .map_or(true, |response| response.status() != 200)
+        );
     }
 }
