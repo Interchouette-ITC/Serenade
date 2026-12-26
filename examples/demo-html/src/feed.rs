@@ -204,6 +204,7 @@ pub fn feed_with_flash(
         composer_open,
         routes: state.matcher.collection(),
         footer_html: state.footer_html.as_deref(),
+        head: &crate::meta::feed_head(state, request, &ui),
         show_admin_link: state.show_admin_link,
         host: &host,
         site: &state.site,
@@ -273,6 +274,8 @@ pub fn handle_post_get(state: &AppState, request: &Request) -> Result<Response, 
             is_admin(request, &state.admin_token, &state.site.admin_cookie_name()),
             &host,
             &state.site,
+            state.footer_html.as_deref(),
+            &crate::meta::post_head(state, request, &ui, &post),
         ),
     )
     .with_header("cache-control", "no-store"))

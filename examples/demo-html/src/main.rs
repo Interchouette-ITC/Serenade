@@ -13,6 +13,7 @@ mod feed;
 mod forms;
 mod html;
 mod i18n;
+mod meta;
 mod posts;
 mod preview;
 mod sanitize;
