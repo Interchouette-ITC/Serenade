@@ -136,6 +136,22 @@ that can be configured, so images uploaded under any allowed limit, or stored
 before a limit was lowered, stay viewable. A stored image above the cap is not
 decoded or sent; the image route answers HTTP 413.
 
+### Link preview thumbnails
+
+When a post links to an article, MyFeed fetches the page metadata with a
+link-crawler user agent, so sites that only expose Open Graph tags to crawlers
+(such as X) return a title and thumbnail. The thumbnail is downloaded and stored
+in the SQLite database, within the `MYFEED_MAX_IMAGE_BYTES` limit, and served
+from `/previews/{id}/image` (under the base path when one is configured). Pages
+never hot-link the remote image, so thumbnails keep working when the remote URL
+expires, and a thumbnail that fails to load is removed from the card.
+
+The `link_previews` table gains `image_data` and `image_type` columns on
+startup. Previews saved before the upgrade have no local thumbnail; MyFeed
+re-fetches them in the background at startup, one at a time. Editing a post
+always refreshes its preview, and creating a post refreshes a cached preview
+that has no local thumbnail.
+
 ## What you get
 
 - Wider public wall with purple Bootstrap theme

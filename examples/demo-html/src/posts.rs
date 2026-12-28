@@ -219,7 +219,17 @@ async fn parse_new_post(
     })
 }
 
-async fn cache_article_preview(state: &AppState, new: &NewPost) -> Result<(), HttpError> {
+/// Refreshes the cached link preview of a post's link.
+///
+/// On creation, a cached preview that already has a local thumbnail is reused.
+/// A cached preview without a local thumbnail is fetched again, and editing a
+/// post always fetches the preview again, so stale or missing thumbnails are
+/// replaced. When a refresh fails, the previously stored preview is kept.
+async fn cache_article_preview(
+    state: &AppState,
+    new: &NewPost,
+    refresh: bool,
+) -> Result<(), HttpError> {
     let Some(url) = new
         .embed_url
         .as_deref()
@@ -231,22 +241,126 @@ async fn cache_article_preview(state: &AppState, new: &NewPost) -> Result<(), Ht
         tracing::error!(%err, "MyFeed article preview database failure");
         HttpError::failed("Could not save article preview.")
     };
-    if state
-        .store
-        .link_preview(url)
-        .map_err(database_error)?
-        .is_some()
+    if !refresh
+        && state
+            .store
+            .link_preview(url)
+            .map_err(database_error)?
+            .is_some_and(|cached| cached.has_local_image)
     {
         return Ok(());
     }
-    match preview::fetch(url).await {
-        Ok(preview) => state
-            .store
-            .save_link_preview(url, &preview)
-            .map_err(database_error)?,
-        Err(err) => tracing::warn!(%err, "Article preview unavailable; retaining clickable link"),
+    refresh_article_preview(state, url)
+        .await
+        .map_err(database_error)
+}
+
+/// Fetches a link preview and stores its thumbnail locally.
+///
+/// Database errors are returned; network failures are logged and leave the
+/// stored preview unchanged.
+async fn refresh_article_preview(state: &AppState, url: &str) -> rusqlite::Result<()> {
+    let fetched = match preview::fetch(url).await {
+        Ok(fetched) => fetched,
+        Err(err) => {
+            tracing::warn!(%err, "Article preview unavailable; retaining clickable link");
+            return Ok(());
+        }
+    };
+    let image = match fetched.image_url.as_deref() {
+        Some(image_url) => {
+            match preview::fetch_image(image_url, state.site.max_image_bytes).await {
+                Ok(image) => Some(image),
+                Err(err) => {
+                    tracing::warn!(%err, "Article preview thumbnail unavailable");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    state.store.save_link_preview(url, &fetched)?;
+    match image {
+        Some(image) => {
+            state
+                .store
+                .save_preview_image(url, Some((image.content_type, &image.bytes)))?;
+        }
+        // The page no longer advertises an image: drop the stored copy. When the
+        // page still advertises one that could not be downloaded, keep the old copy.
+        None if fetched.image_url.is_none() => state.store.save_preview_image(url, None)?,
+        None => {}
     }
     Ok(())
+}
+
+/// Stores local thumbnails for previews saved before thumbnails were kept locally.
+///
+/// Runs in the background at startup, one preview at a time. Previews whose page
+/// or image cannot be fetched stay without a thumbnail until the next restart or
+/// until their post is edited.
+pub async fn backfill_preview_images(state: &AppState) {
+    let urls = match state.store.previews_without_local_image() {
+        Ok(urls) => urls,
+        Err(err) => {
+            tracing::warn!(%err, "Could not list link previews to backfill");
+            return;
+        }
+    };
+    if urls.is_empty() {
+        return;
+    }
+    tracing::info!(count = urls.len(), "Backfilling link preview thumbnails");
+    for url in urls {
+        if is_allowed_embed(&url) {
+            continue;
+        }
+        if let Err(err) = refresh_article_preview(state, &url).await {
+            tracing::warn!(%err, "Could not store backfilled link preview");
+        }
+    }
+}
+
+/// Serves a locally stored link preview thumbnail.
+pub fn handle_preview_image(state: &AppState, request: &Request) -> Result<Response, HttpError> {
+    let id = request
+        .attributes()
+        .get::<String>("id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .ok_or_else(|| HttpError::bad_request("bad preview id"))?;
+    let (content_type, bytes) = state
+        .store
+        .preview_image(id)
+        .map_err(|err| {
+            tracing::error!(%err, "read link preview image");
+            HttpError::failed("Could not load preview image.")
+        })?
+        .ok_or_else(|| HttpError::not_found("preview image missing"))?;
+    if preview::sniff_image_type(&bytes) != Some(content_type.as_str()) {
+        return Err(HttpError::not_found("preview image missing"));
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hash);
+    content_type.hash(&mut hash);
+    let etag = format!("\"{:x}\"", hash.finish());
+    let length = bytes.len().to_string();
+    let response = if request
+        .headers()
+        .get("if-none-match")
+        .is_some_and(|value| value == etag)
+    {
+        Response::new(304)
+    } else {
+        Response::new(200)
+            .with_header("content-type", content_type)
+            .with_body(bytes)
+    };
+    Ok(response
+        .with_header("content-length", length)
+        .with_header("etag", etag)
+        .with_header("cache-control", "public, max-age=300, must-revalidate")
+        .with_header("x-content-type-options", "nosniff"))
 }
 
 pub async fn handle_post_create(
@@ -266,7 +380,7 @@ pub async fn handle_post_create(
         Ok(FormStatus::Bound) if form.is_valid() => {
             match parse_new_post(state, &form, None).await {
                 Ok(new) => {
-                    cache_article_preview(state, &new).await?;
+                    cache_article_preview(state, &new, false).await?;
                     if admin || state.site.post_mode == PostMode::Open {
                         let post = state.store.add_post(new);
                         index_upsert(state, &post).map_err(|error| {
@@ -375,7 +489,7 @@ pub async fn handle_post_edit_post(
         Ok(FormStatus::Bound) if form.is_valid() => {
             match parse_new_post(state, &form, existing_image.as_deref()).await {
                 Ok(new) => {
-                    cache_article_preview(state, &new).await?;
+                    cache_article_preview(state, &new, true).await?;
                     let _ = state.store.update_post(id, &new);
                     if let Some(post) = state.store.get_post(id) {
                         index_upsert(state, &post).map_err(|error| {

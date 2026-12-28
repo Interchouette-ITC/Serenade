@@ -3,6 +3,7 @@
 use serenade_form::{escape_attr, escape_html};
 
 use crate::preview::{LinkPreview, web_url};
+use crate::state::prefixed_url;
 
 /// Returns `true` when `url` may be embedded or shown as media.
 #[must_use]
@@ -88,7 +89,7 @@ pub fn embed_html(url: &str) -> Option<String> {
         ));
     }
     if web_url(url).is_some_and(|url| url.host_str() == Some("on.soundcloud.com")) {
-        return article_html(url, None);
+        return article_html(url, None, "");
     }
     if is_soundcloud(url) {
         let src = format!(
@@ -132,16 +133,21 @@ fn looks_like_mp4(url: &str) -> bool {
     web_url(url).is_some_and(|url| url.path().to_ascii_lowercase().ends_with(".mp4"))
 }
 
-pub fn article_html(raw: &str, preview: Option<&LinkPreview>) -> Option<String> {
+/// Renders a link preview card.
+///
+/// The thumbnail is served from the local copy stored when the preview was
+/// fetched, never hot-linked from the remote site, so it survives the remote
+/// image moving or expiring. A thumbnail that fails to load is removed.
+pub fn article_html(raw: &str, preview: Option<&LinkPreview>, base_path: &str) -> Option<String> {
     let url = web_url(raw)?;
     let title = preview.map_or(raw, |preview| preview.title.as_str());
     let image = preview
-        .and_then(|preview| preview.image_url.as_deref())
-        .filter(|image| web_url(image).is_some())
-        .map_or(String::new(), |image| {
+        .filter(|preview| preview.has_local_image && preview.id > 0)
+        .map_or(String::new(), |preview| {
+            let src = prefixed_url(base_path, &format!("/previews/{}/image", preview.id));
             format!(
-                r#"<img src="{}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />"#,
-                escape_attr(image)
+                r#"<img src="{}" alt="" loading="lazy" decoding="async" onerror="this.remove()" />"#,
+                escape_attr(&src)
             )
         });
     Some(format!(
@@ -288,7 +294,7 @@ mod tests {
             assert!(!is_allowed_embed(url), "{url}");
             assert!(embed_html(url).is_none(), "{url}");
             assert!(
-                article_html(url, None)
+                article_html(url, None, "")
                     .unwrap()
                     .contains(&format!("href=\"{url}\""))
             );
@@ -312,14 +318,28 @@ mod tests {
         let preview = LinkPreview {
             title: "<script>alert(1)</script>".into(),
             image_url: Some("https://example.com/thumbnail.jpg?a=1&b=2".into()),
+            id: 7,
+            has_local_image: true,
         };
-        let html = article_html(url, Some(&preview)).unwrap();
+        let html = article_html(url, Some(&preview), "/wall").unwrap();
         assert!(html.contains(&format!("href=\"{url}\"")));
         assert!(html.contains("&lt;script&gt;"));
-        assert!(html.contains("thumbnail.jpg?a=1&amp;b=2"));
+        assert!(html.contains("src=\"/wall/previews/7/image\""));
+        assert!(html.contains(r#"onerror="this.remove()""#));
+        assert!(!html.contains("thumbnail.jpg"));
         assert!(!html.contains("<iframe"));
-        assert!(article_html(url, None).unwrap().contains(url));
-        assert!(article_html("javascript:alert(1)", None).is_none());
+        // A remote thumbnail that was not stored locally is not hot-linked.
+        let remote_only = LinkPreview {
+            has_local_image: false,
+            ..preview
+        };
+        assert!(
+            !article_html(url, Some(&remote_only), "")
+                .unwrap()
+                .contains("<img")
+        );
+        assert!(article_html(url, None, "").unwrap().contains(url));
+        assert!(article_html("javascript:alert(1)", None, "").is_none());
         assert!(embed_html("https://example.com/article?image=pic.jpg").is_none());
         assert!(
             embed_html("https://example.com/pic.jpg?v=1")

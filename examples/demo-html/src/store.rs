@@ -159,6 +159,7 @@ impl FeedStore {
         )
         .expect("migrate MyFeed sqlite");
         ensure_created_at_column(&conn);
+        ensure_preview_image_columns(&conn);
         let store = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -304,16 +305,58 @@ impl FeedStore {
             .lock()
             .expect("feed lock")
             .query_row(
-                "SELECT title, image_url FROM link_previews WHERE url = ?1",
+                "SELECT title, image_url, rowid, image_data IS NOT NULL
+                 FROM link_previews WHERE url = ?1",
                 params![url],
                 |row| {
                     Ok(LinkPreview {
                         title: row.get(0)?,
                         image_url: row.get(1)?,
+                        id: row.get(2)?,
+                        has_local_image: row.get(3)?,
                     })
                 },
             )
             .optional()
+    }
+
+    /// Locally stored thumbnail of a preview, as (content type, bytes).
+    pub fn preview_image(&self, id: i64) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
+        self.conn
+            .lock()
+            .expect("feed lock")
+            .query_row(
+                "SELECT image_type, image_data FROM link_previews
+                 WHERE rowid = ?1 AND image_data IS NOT NULL AND image_type IS NOT NULL",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Replaces the locally stored thumbnail of a preview, or clears it with None.
+    pub fn save_preview_image(
+        &self,
+        url: &str,
+        image: Option<(&str, &[u8])>,
+    ) -> rusqlite::Result<()> {
+        let (content_type, bytes) = match image {
+            Some((content_type, bytes)) => (Some(content_type), Some(bytes)),
+            None => (None, None),
+        };
+        self.conn.lock().expect("feed lock").execute(
+            "UPDATE link_previews SET image_type = ?2, image_data = ?3 WHERE url = ?1",
+            params![url, content_type, bytes],
+        )?;
+        Ok(())
+    }
+
+    /// URLs of stored previews that have no local thumbnail yet.
+    pub fn previews_without_local_image(&self) -> rusqlite::Result<Vec<String>> {
+        let conn = self.conn.lock().expect("feed lock");
+        let mut stmt =
+            conn.prepare("SELECT url FROM link_previews WHERE image_data IS NULL ORDER BY rowid")?;
+        stmt.query_map([], |row| row.get(0))?.collect()
     }
 
     pub fn save_link_preview(&self, url: &str, preview: &LinkPreview) -> rusqlite::Result<()> {
@@ -708,6 +751,27 @@ impl FeedStore {
     }
 }
 
+/// Adds the local thumbnail columns to databases created before they existed.
+fn ensure_preview_image_columns(conn: &Connection) {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(link_previews)")
+        .expect("pragma link_previews");
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("pragma map")
+        .filter_map(Result::ok)
+        .collect();
+    for (name, kind) in [("image_data", "BLOB"), ("image_type", "TEXT")] {
+        if !names.iter().any(|existing| existing == name) {
+            conn.execute(
+                &format!("ALTER TABLE link_previews ADD COLUMN {name} {kind}"),
+                [],
+            )
+            .expect("alter link_previews");
+        }
+    }
+}
+
 fn ensure_created_at_column(conn: &Connection) {
     let mut stmt = conn
         .prepare("PRAGMA table_info(posts)")
@@ -830,6 +894,8 @@ mod tests {
         let preview = LinkPreview {
             title: "Article title".into(),
             image_url: Some("https://example.com/thumbnail.jpg".into()),
+            id: 0,
+            has_local_image: false,
         };
         {
             let store = FeedStore::open(&path);
@@ -839,10 +905,14 @@ mod tests {
         }
         {
             let store = FeedStore::open(&path);
-            assert_eq!(
-                store.link_preview("https://example.com/article").unwrap(),
-                Some(preview)
-            );
+            let stored = store
+                .link_preview("https://example.com/article")
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.title, preview.title);
+            assert_eq!(stored.image_url, preview.image_url);
+            assert!(stored.id > 0);
+            assert!(!stored.has_local_image);
         }
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&directory).unwrap();
@@ -1067,5 +1137,68 @@ mod tests {
         }
         let _ = remove(&path);
         let _ = remove_tree(&dir);
+    }
+
+    #[test]
+    fn preview_image_columns_are_added_to_existing_databases() {
+        let directory =
+            std::env::temp_dir().join(format!("myfeed-preview-migration-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("legacy.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE link_previews (
+                   url TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   image_url TEXT
+                 );
+                 INSERT INTO link_previews (url, title, image_url)
+                 VALUES ('https://example.com/legacy', 'Legacy', 'https://example.com/old.png');",
+            )
+            .unwrap();
+        }
+        {
+            let store = FeedStore::open(&path);
+            let legacy = store
+                .link_preview("https://example.com/legacy")
+                .unwrap()
+                .unwrap();
+            assert_eq!(legacy.title, "Legacy");
+            assert!(!legacy.has_local_image);
+            assert_eq!(
+                store.previews_without_local_image().unwrap(),
+                vec!["https://example.com/legacy".to_owned()]
+            );
+            store
+                .save_preview_image(
+                    "https://example.com/legacy",
+                    Some(("image/png", b"\x89PNG\r\n\x1a\n")),
+                )
+                .unwrap();
+        }
+        {
+            // Reopening keeps the stored thumbnail and does not migrate twice.
+            let store = FeedStore::open(&path);
+            let legacy = store
+                .link_preview("https://example.com/legacy")
+                .unwrap()
+                .unwrap();
+            assert!(legacy.has_local_image);
+            assert_eq!(
+                store.preview_image(legacy.id).unwrap(),
+                Some(("image/png".to_owned(), b"\x89PNG\r\n\x1a\n".to_vec()))
+            );
+            assert_eq!(
+                store.previews_without_local_image().unwrap(),
+                Vec::<String>::new()
+            );
+            store
+                .save_preview_image("https://example.com/legacy", None)
+                .unwrap();
+            assert!(store.preview_image(legacy.id).unwrap().is_none());
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
     }
 }
