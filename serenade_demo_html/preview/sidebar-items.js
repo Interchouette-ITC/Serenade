@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"constant":["MAX_HTML_BYTES"],"fn":["fetch","fetch_page","parse","public_ip","request_public_url","resolve_soundcloud_short_link","soundcloud_redirect","web_url"],"struct":["LinkPreview"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_HTML_BYTES","PREVIEW_USER_AGENT"],"fn":["fetch","fetch_image","fetch_image_bytes","fetch_image_with","fetch_page","fetch_page_with","parse","public_ip","request_public_url","request_url","resolve_soundcloud_short_link","sniff_image_type","soundcloud_redirect","web_url"],"struct":["LinkPreview","PreviewImage"]};

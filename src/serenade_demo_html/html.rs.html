@@ -609,7 +609,7 @@
 <a href=#609 id=609 data-nosnippet>609</a>    <span class="kw">let </span>embed = post
 <a href=#610 id=610 data-nosnippet>610</a>        .embed_url
 <a href=#611 id=611 data-nosnippet>611</a>        .as_deref()
-<a href=#612 id=612 data-nosnippet>612</a>        .and_then(|url| embed_html(url).or_else(|| article_html(url, preview)))
+<a href=#612 id=612 data-nosnippet>612</a>        .and_then(|url| embed_html(url).or_else(|| article_html(url, preview, base_path)))
 <a href=#613 id=613 data-nosnippet>613</a>        .unwrap_or_default();
 <a href=#614 id=614 data-nosnippet>614</a>    <span class="kw">let </span>img_url = prefixed_url(base_path, <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"/posts/{}/image"</span>, post.id));
 <a href=#615 id=615 data-nosnippet>615</a>    <span class="kw">let </span>post_url = prefixed_url(base_path, <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"/posts/{}"</span>, post.id));
